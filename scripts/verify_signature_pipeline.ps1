@@ -113,8 +113,14 @@ $ErrorActionPreference = 'Continue'
 try {
     & $cli sig pack --hashes $poisoned --db-version 1 --signing-key (Join-Path $OutDir 'work/keys/s8guard-signing.sec') --out-dir $poisonOut 2>$null | Out-Null
     $poisonCode = $LASTEXITCODE
-} finally { $ErrorActionPreference = $previous }
+} finally {
+    $ErrorActionPreference = $previous
+    # Reset the expected non-zero exit code from the negative test so pwsh 7
+    # callers (e.g. GitHub Actions `windows-latest`) do not inherit exit code 1.
+    $global:LASTEXITCODE = 0
+}
 Assert-True ($poisonCode -ne 0 -and -not (Test-Path -LiteralPath (Join-Path $poisonOut 'manifest.json'))) "sig pack refuses to sign a list containing the 0-byte digest"
 
 Write-Host ""
 Write-Host "FC-12 SIGNATURE PIPELINE VERIFIED: $($checks.Count) checks passed." -ForegroundColor Green
+exit 0

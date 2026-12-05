@@ -129,6 +129,8 @@ jobs:
           }
           Write-Host "No previous signature release found; starting from the live feeds only."
           "path=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Run signature factory
         id: factory
