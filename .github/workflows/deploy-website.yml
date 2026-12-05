@@ -62,7 +62,7 @@ jobs:
           [[ ${#bundles[@]} -eq 1 ]] || { echo "::error::expected exactly one .bundle.zst in $LATEST_TAG"; exit 1; }
           [[ -s pages/guard/manifest.json ]] || { echo "::error::missing manifest.json"; exit 1; }
           [[ -s pages/guard/manifest.json.sig ]] || { echo "::error::missing manifest.json.sig"; exit 1; }
-          cp website/index.html pages/index.html
+          cp -r website/. pages/
           touch pages/.nojekyll
 
       - uses: actions/upload-pages-artifact@v5

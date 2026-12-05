@@ -1,0 +1,744 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>版本功能與更新說明 — Studio0808 Guard</title>
+  <meta name="description" content="Studio0808 Guard 歷代正式版本功能更新紀錄、介面優化與問題修正一覽。" />
+  <meta name="theme-color" content="#F5F0E1" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0.15' y1='0' x2='0.85' y2='1'%3E%3Cstop offset='0' stop-color='%232E7D32'/%3E%3Cstop offset='1' stop-color='%23228B22'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M512 64 L860 190 C878 197 890 213 890 232 L890 468 C890 696 734 872 526 958 C517 962 507 962 498 958 C290 872 134 696 134 468 L134 232 C134 213 146 197 164 190 Z' fill='url(%23g)'/%3E%3Ccircle cx='512' cy='374' r='96' fill='none' stroke='%23F5F0E1' stroke-width='46'/%3E%3Cpath d='M366 590 L468 692 L668 492' fill='none' stroke='%23F5F0E1' stroke-width='66' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <style>
+    /* Organic Biophilic Design System — Changelog Edition */
+    :root {
+      --canvas: #F5F0E1;
+      --surface: #FCF9F1;
+      --surface-stone: #ECE4D0;
+
+      --forest: #2E7D32;
+      --forest-deep: #1E5A22;
+      --forest-tint: rgba(46, 125, 50, 0.12);
+
+      --moss: #6B7B3C;
+      --moss-deep: #4A5724;
+      --moss-tint: rgba(107, 123, 60, 0.16);
+
+      --bark: #8B4513;
+      --bark-deep: #6C340D;
+      --bark-tint: rgba(139, 69, 19, 0.13);
+
+      --ink: #1C261D;
+      --ink-body: #374236;
+      --ink-muted: #505B4B;
+
+      --border-stone: rgba(139, 118, 86, 0.24);
+      --border-moss: rgba(107, 123, 60, 0.34);
+
+      --shadow-card: 0 10px 24px rgba(74, 57, 32, 0.08), 0 2px 6px rgba(46, 125, 50, 0.05);
+      --shadow-sm: 0 4px 12px rgba(74, 57, 32, 0.07);
+      --shadow-primary: 0 8px 20px rgba(46, 125, 50, 0.25);
+
+      --r-pebble: 46% 54% 52% 48% / 48% 46% 54% 52%;
+      --r-pill: 999px;
+      --t-fast: 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; max-width: 100%; overflow-x: clip; }
+
+    body {
+      margin: 0;
+      max-width: 100%;
+      overflow-x: clip;
+      font-family: "Segoe UI", "Microsoft JhengHei UI", "PingFang TC", system-ui, -apple-system, sans-serif;
+      color: var(--ink);
+      background-color: var(--canvas);
+      background-image:
+        radial-gradient(560px 380px at 8% 2%, rgba(107, 123, 60, 0.13), transparent 68%),
+        radial-gradient(520px 360px at 92% 4%, rgba(139, 69, 19, 0.07), transparent 68%);
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.03;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    header, main, footer, .wave-divider { position: relative; z-index: 1; }
+
+    :focus-visible {
+      outline: 3px solid var(--forest);
+      outline-offset: 3px;
+      border-radius: 10px;
+    }
+
+    .skip-link {
+      position: fixed;
+      top: -100px;
+      left: 16px;
+      z-index: 200;
+      background: var(--forest-deep);
+      color: #FFFFFF;
+      padding: 8px 16px;
+      border-radius: 14px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .skip-link:focus { top: 14px; }
+
+    a { color: inherit; }
+    code {
+      font-family: "Cascadia Code", Consolas, ui-monospace, monospace;
+      font-size: 0.88em;
+      background: var(--surface-stone);
+      color: var(--forest-deep);
+      padding: 1px 6px;
+      border-radius: 6px;
+      border: 1px solid var(--border-stone);
+      white-space: nowrap;
+    }
+
+    .icon { width: 18px; height: 18px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+    .icon-sm { width: 15px; height: 15px; }
+
+    .container {
+      width: 100%;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 0 clamp(16px, 3.5vw, 24px);
+    }
+
+    /* Header (matches homepage) */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      background: rgba(245, 240, 225, 0.90);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border-stone);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 60px;
+      gap: 14px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      font-weight: 800;
+      font-size: 1.02rem;
+      color: var(--ink);
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: var(--r-pebble);
+      background: var(--surface);
+      border: 1px solid var(--border-moss);
+      box-shadow: var(--shadow-sm);
+      display: grid;
+      place-items: center;
+    }
+    .brand-mark svg { width: 21px; height: 21px; }
+    .brand-tag {
+      display: inline-flex;
+      align-items: center;
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--forest-deep);
+      background: rgba(46, 125, 50, 0.10);
+      border: 1px solid rgba(46, 125, 50, 0.28);
+      padding: 3px 10px;
+      border-radius: var(--r-pill);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+    .nav-links a {
+      text-decoration: none;
+      color: var(--ink-body);
+      padding: 7px 12px;
+      border-radius: 14px;
+      transition: color var(--t-fast), background-color var(--t-fast);
+    }
+    .nav-links a:hover { color: var(--forest-deep); background: var(--surface); }
+    .nav-links a.active {
+      color: var(--forest-deep);
+      background: var(--surface);
+      border: 1px solid var(--border-moss);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .menu-toggle {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 42px;
+      height: 42px;
+      border-radius: 14px;
+      border: 1px solid var(--border-stone);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .mobile-drawer { display: none; padding: 6px 0 14px; }
+    .mobile-drawer.open { display: block; }
+    .mobile-drawer-inner {
+      display: grid;
+      gap: 4px;
+      padding: 10px;
+      border-radius: 18px;
+      background: var(--surface);
+      border: 1px solid var(--border-stone);
+      box-shadow: var(--shadow-card);
+    }
+    .mobile-drawer a {
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.93rem;
+      color: var(--ink);
+      padding: 10px 12px;
+      border-radius: 12px;
+    }
+    .mobile-drawer a:hover, .mobile-drawer a.active { background: var(--canvas); color: var(--forest-deep); }
+
+    /* Page Intro */
+    .page-head {
+      padding: 34px 0 22px;
+      text-align: center;
+    }
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--forest-deep);
+      background: var(--surface);
+      border: 1px solid var(--border-moss);
+      padding: 6px 14px;
+      border-radius: var(--r-pill);
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 14px;
+      transition: background-color var(--t-fast), color var(--t-fast);
+    }
+    .back-link:hover { background: var(--forest); color: #FFFFFF; border-color: var(--forest); }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: clamp(1.7rem, 3.4vw, 2.35rem);
+      font-weight: 850;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .subtitle {
+      margin: 0 auto 18px;
+      max-width: 680px;
+      font-size: 0.96rem;
+      color: var(--ink-muted);
+      text-wrap: balance;
+    }
+
+    /* Quick Version Jump Pills */
+    .ver-jumps {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+    }
+    .ver-jump {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--ink-body);
+      background: var(--surface);
+      border: 1px solid var(--border-stone);
+      padding: 6px 14px;
+      border-radius: var(--r-pill);
+      box-shadow: var(--shadow-sm);
+      transition: border-color var(--t-fast), color var(--t-fast), transform var(--t-fast);
+    }
+    .ver-jump:hover { border-color: var(--forest); color: var(--forest-deep); transform: translateY(-1px); }
+    .ver-jump.latest {
+      background: linear-gradient(135deg, #2E7D32, #228B22);
+      color: #FFFFFF;
+      border-color: transparent;
+      box-shadow: var(--shadow-primary);
+    }
+    .ver-jump.latest:hover { color: #FFFFFF; }
+
+    /* Release Timeline */
+    .timeline {
+      display: grid;
+      gap: 18px;
+      padding: 10px 0 42px;
+    }
+
+    .release-card {
+      background: var(--surface);
+      border: 1px solid var(--border-stone);
+      border-radius: 22px 18px 22px 18px;
+      padding: 22px 24px;
+      box-shadow: var(--shadow-card);
+      scroll-margin-top: 76px;
+    }
+    .release-card.is-latest {
+      border-color: var(--border-moss);
+      background: linear-gradient(160deg, #FFFDF8 0%, #F4F0E0 100%);
+    }
+
+    .rel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--border-stone);
+    }
+    .rel-title-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .rel-ver {
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 1.32rem;
+      font-weight: 850;
+      color: var(--ink);
+    }
+    .rel-badge {
+      font-size: 0.75rem;
+      font-weight: 800;
+      padding: 3px 10px;
+      border-radius: var(--r-pill);
+      background: var(--forest);
+      color: #FFFFFF;
+    }
+    .rel-date {
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+    .rel-headline {
+      width: 100%;
+      font-size: 0.93rem;
+      font-weight: 700;
+      color: var(--ink-body);
+      margin-top: 2px;
+    }
+
+    .rel-dl {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      text-decoration: none;
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--forest-deep);
+      background: var(--surface);
+      border: 1px solid var(--border-moss);
+      padding: 8px 14px;
+      border-radius: 14px;
+      box-shadow: var(--shadow-sm);
+      transition: background-color var(--t-fast), color var(--t-fast);
+    }
+    .rel-dl:hover { background: var(--forest); color: #FFFFFF; border-color: var(--forest); }
+    .release-card.is-latest .rel-dl {
+      background: linear-gradient(135deg, #2E7D32, #228B22);
+      color: #FFFFFF;
+      border-color: transparent;
+      box-shadow: var(--shadow-primary);
+    }
+    .release-card.is-latest .rel-dl:hover { background: linear-gradient(135deg, #1E5A22, #2E7D32); }
+
+    .change-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 10px;
+    }
+    .change-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 11px;
+      font-size: 0.91rem;
+      color: var(--ink-body);
+    }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 48px;
+      flex-shrink: 0;
+      margin-top: 2px;
+      padding: 2px 9px;
+      border-radius: var(--r-pill);
+      font-size: 0.75rem;
+      font-weight: 800;
+    }
+    .tag-new { background: var(--forest-tint); color: var(--forest-deep); border: 1px solid rgba(46, 125, 50, 0.25); }
+    .tag-imp { background: var(--moss-tint); color: var(--moss-deep); border: 1px solid rgba(107, 123, 60, 0.28); }
+    .tag-fix { background: var(--bark-tint); color: var(--bark-deep); border: 1px solid rgba(139, 69, 19, 0.26); }
+
+    .change-body strong { color: var(--ink); }
+
+    /* Wave & Footer */
+    .wave-divider { width: 100%; overflow: hidden; line-height: 0; }
+    .wave-divider svg { display: block; width: 100%; height: clamp(24px, 3vw, 40px); }
+    footer {
+      background: #EBE3CE;
+      border-top: 1px solid var(--border-stone);
+      padding: 18px 0 24px;
+      color: var(--ink-muted);
+      font-size: 0.84rem;
+    }
+    .foot-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: center;
+    }
+    .foot-links { display: flex; flex-wrap: wrap; gap: 16px; }
+    .foot-links a { text-decoration: none; color: var(--ink-body); font-weight: 700; }
+    .foot-links a:hover { color: var(--forest-deep); }
+
+    @media (max-width: 720px) {
+      .nav-links { display: none; }
+      .menu-toggle { display: inline-flex; }
+      .release-card { padding: 18px 16px; }
+      .rel-dl { width: 100%; justify-content: center; }
+      .brand-tag { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳至版本更新紀錄</a>
+
+  <header>
+    <div class="container">
+      <div class="nav">
+        <a class="brand" href="./">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 1024 1024">
+              <defs>
+                <linearGradient id="navS8g" x1="0.1" y1="0" x2="0.9" y2="1">
+                  <stop offset="0" stop-color="#2E7D32" />
+                  <stop offset="1" stop-color="#228B22" />
+                </linearGradient>
+              </defs>
+              <path d="M512 64 L860 190 C878 197 890 213 890 232 L890 468 C890 696 734 872 526 958 C517 962 507 962 498 958 C290 872 134 696 134 468 L134 232 C134 213 146 197 164 190 Z" fill="url(#navS8g)" />
+              <circle cx="512" cy="374" r="96" fill="none" stroke="#F5F0E1" stroke-width="46" />
+              <path d="M366 590 L468 692 L668 492" fill="none" stroke="#F5F0E1" stroke-width="66" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span>Studio0808 Guard</span>
+          <span class="brand-tag">開源免費</span>
+        </a>
+
+        <nav class="nav-links" aria-label="主導覽列">
+          <a href="./#preview">介面預覽</a>
+          <a href="./#features">核心防線</a>
+          <a href="./changelog.html" class="active" aria-current="page">版本說明</a>
+          <a href="./#signatures">病毒碼更新站</a>
+          <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md">使用手冊</a>
+          <a href="https://github.com/begin0808/studio0808-guard">原始碼庫</a>
+        </nav>
+
+        <button id="menu-toggle" class="menu-toggle" type="button" aria-label="開啟導覽選單" aria-expanded="false" aria-controls="mobile-drawer">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="17" x2="20" y2="17" />
+          </svg>
+        </button>
+      </div>
+
+      <nav id="mobile-drawer" class="mobile-drawer" aria-label="行動裝置導覽列">
+        <div class="mobile-drawer-inner">
+          <a href="./">返回官網首頁</a>
+          <a href="./#preview">介面預覽</a>
+          <a href="./#features">核心防線</a>
+          <a href="./changelog.html" class="active">版本說明</a>
+          <a href="./#signatures">病毒碼更新站</a>
+          <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md">使用手冊</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <section class="page-head">
+      <a class="back-link" href="./">
+        <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="19" y1="12" x2="5" y2="12" />
+          <polyline points="12 19 5 12 12 5" />
+        </svg>
+        <span>返回官網首頁</span>
+      </a>
+      <h1>版本功能與更新說明</h1>
+      <p class="subtitle">完整紀錄 Studio0808 Guard 每個正式版本的新增功能、介面優化與安全修正，方便快速掌握歷代演進。</p>
+      <div class="ver-jumps" aria-label="快速跳至版本">
+        <a class="ver-jump latest" href="#v1.3.0">v1.3.0（最新）</a>
+        <a class="ver-jump" href="#v1.2.0">v1.2.0</a>
+        <a class="ver-jump" href="#v1.1.0">v1.1.0</a>
+        <a class="ver-jump" href="#v0.1.0">v0.1.0</a>
+      </div>
+    </section>
+
+    <section class="timeline" aria-label="歷代版本紀錄">
+      <!-- v1.3.0 -->
+      <article id="v1.3.0" class="release-card is-latest">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v1.3.0</span>
+            <span class="rel-badge">最新版本</span>
+            <span class="rel-date">2026 年 12 月 6 日</span>
+            <div class="rel-headline">隨身碟插入自動掃描、檔案總管右鍵掃描與主程式自動版本檢查</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v1.3.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.3.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span class="rel-dl-text">下載 v1.3.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li class="change-item">
+            <span class="tag tag-new">新增</span>
+            <div class="change-body"><strong>隨身碟插入自動掃描（預防 USB 病毒）</strong>：純使用者模式監控新插入的可卸除磁碟，優先掃描 <code>autorun.inf</code>、惡意捷徑、腳本與執行檔，並新增 2 條隨身碟蠕蟲專抓規則，於「防護設定」提供即時開關（預設開啟）。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new">新增</span>
+            <div class="change-body"><strong>Windows 檔案總管右鍵掃描選單</strong>：對任意檔案、資料夾或隨身碟按右鍵即可點選「使用 Studio0808 Guard 掃描」，自動喚醒程式並立即開始掃描；解除安裝時完整移除登錄檔項目。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new">新增</span>
+            <div class="change-body"><strong>主程式自動版本檢查</strong>：透過背景服務檢查最新官方安裝包（開啟純離線模式時零封包外洩），有新版時於右上角與「更新中心」顯示升級提醒與官方下載按鈕。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-imp">優化</span>
+            <div class="change-body"><strong>系統匣即時威脅喚醒</strong>：偵測到惡意程式、隨身碟威脅或勒索誘餌觸發時，即使視窗縮在右下角系統列，也會主動彈出主畫面提醒處理。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-imp">優化</span>
+            <div class="change-body"><strong>病毒碼改採台灣時間版號與雲端流程強化</strong>：病毒碼版號改用直覺的台灣時間（<code>UTC+8</code>），自動排程改為每 8 小時穩定更新（台灣時間 00:17 / 08:17 / 16:17），並升級雲端建置環境消除舊版 Node 警告。</div>
+          </li>
+        </ul>
+      </article>
+
+      <!-- v1.2.0 -->
+      <article id="v1.2.0" class="release-card">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v1.2.0</span>
+            <span class="rel-date">2026 年 12 月 5 日</span>
+            <div class="rel-headline">統一明亮樸實單一介面、自適應滿版縮放與全繁體中文化</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v1.2.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.2.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span class="rel-dl-text">下載 v1.2.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li class="change-item">
+            <span class="tag tag-imp">優化</span>
+            <div class="change-body"><strong>整合為單一明亮樸實介面</strong>：移除暗黑戰情室切換，將防壓縮炸彈安全上限、隔離保險箱搜尋欄、五道數位簽章驗證流程與系統活動紀錄全數融入統一明亮風格。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-fix">修正</span>
+            <div class="change-body"><strong>修正視窗長寬與底部切字問題</strong>：改採流體響應式排版，預設尺寸更適合筆電螢幕並支援自由縮放與最大化滿版，底部授權列與真實版本號不再被裁切。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-imp">優化</span>
+            <div class="change-body"><strong>更新紀錄與系統訊息全面中文化</strong>：將背景服務回傳的英文更新訊息、運行時間與狀態標籤（「防護運作中」取代「ARMED」）完整轉為自然繁體中文，並消除重複更新紀錄。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-fix">修正</span>
+            <div class="change-body"><strong>修正 12 碼病毒碼版本日期解析與版號顯示</strong>：修正更新中心長版號溢位重疊問題，並正確解析 12 碼時間戳病毒碼日期。</div>
+          </li>
+        </ul>
+      </article>
+
+      <!-- v1.1.0 -->
+      <article id="v1.1.0" class="release-card">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v1.1.0</span>
+            <span class="rel-date">2026 年 12 月 5 日</span>
+            <div class="rel-headline">安裝即開機自動防護、單一實例喚醒與自動背景啟動</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v1.1.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.1.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span class="rel-dl-text">下載 v1.1.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li class="change-item">
+            <span class="tag tag-new">新增</span>
+            <div class="change-body"><strong>安裝完成自動註冊開機防護服務</strong>：安裝精靈自動註冊並啟動 Windows 背景服務（含異常自動重啟與路徑引號安全防護），重開機後免手動操作即自動防護。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new">新增</span>
+            <div class="change-body"><strong>打開介面自動補拉背景服務</strong>：若背景服務尚未運行（例如免安裝測試或曾手動停止），開啟介面會自動啟動核心服務，不必每次手動點按鈕。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-fix">修正</span>
+            <div class="change-body"><strong>單一實例防重複開啟視窗</strong>：視窗縮至右下角系統列後，再點桌面捷徑會直接喚醒原有視窗，不再開啟重複程式。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-fix">修正</span>
+            <div class="change-body"><strong>舊測試更新網址自動遷移</strong>：背景服務啟動時若偵測到早期測試佔位網域，自動升級為正式病毒碼更新站。</div>
+          </li>
+        </ul>
+      </article>
+
+      <!-- v0.1.0 -->
+      <article id="v0.1.0" class="release-card">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v0.1.0</span>
+            <span class="rel-date">2026 年 12 月 5 日</span>
+            <div class="rel-headline">Studio0808 Guard 公開開源首發正式版</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v0.1.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v0.1.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span class="rel-dl-text">下載 v0.1.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li class="change-item">
+            <span class="tag tag-new">新增</span>
+            <div class="change-body"><strong>免核心驅動 Rust 四階段掃描核心</strong>：整合數位簽章信任快篩、極省記憶體 Bloom 雜湊秒判、防壓縮炸彈純記憶體解包、YARA-X 規則與執行檔啟發式分析，0 位元組空檔六重防誤判。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new">新增</span>
+            <div class="change-body"><strong>三大即時防禦護盾</strong>：下載／啟動熱區毫秒級防抖監控、勒索軟體隱藏誘餌秒級凍結程序、異常命令列與腳本行為偵測。</div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new">新增</span>
+            <div class="change-body"><strong>高強度加密隔離保險箱與數位簽章更新</strong>：支援加密隔離還原與防符號連結提權、Ed25519 數位簽章＋防降級線上更新、一鍵純離線單機模式與隨身碟離線匯入病毒碼包。</div>
+          </li>
+        </ul>
+      </article>
+    </section>
+  </main>
+
+  <div class="wave-divider" aria-hidden="true">
+    <svg viewBox="0 0 1440 44" preserveAspectRatio="none">
+      <path d="M0,20 C320,48 640,-4 960,22 C1180,38 1340,12 1440,20 L1440,44 L0,44 Z" fill="#EBE3CE" />
+    </svg>
+  </div>
+
+  <footer>
+    <div class="container foot-row">
+      <div>Studio0808 Guard · 採用 <strong>MPL-2.0</strong> 開源授權 · 以 Rust 安全核心打造</div>
+      <div class="foot-links">
+        <a href="./">官網首頁</a>
+        <a href="https://github.com/begin0808/studio0808-guard">原始碼庫</a>
+        <a href="https://github.com/begin0808/studio0808-guard/releases">版本下載</a>
+        <a href="https://github.com/begin0808/studio0808-guard/issues">誤報申訴</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // 1. Mobile drawer toggle
+      var menuToggle = document.getElementById("menu-toggle");
+      var mobileDrawer = document.getElementById("mobile-drawer");
+      if (menuToggle && mobileDrawer) {
+        menuToggle.addEventListener("click", function () {
+          var next = !mobileDrawer.classList.contains("open");
+          mobileDrawer.classList.toggle("open", next);
+          menuToggle.setAttribute("aria-expanded", String(next));
+          menuToggle.setAttribute("aria-label", next ? "關閉導覽選單" : "開啟導覽選單");
+        });
+        mobileDrawer.addEventListener("click", function (ev) {
+          if (ev.target && ev.target.tagName === "A") {
+            mobileDrawer.classList.remove("open");
+            menuToggle.setAttribute("aria-expanded", "false");
+            menuToggle.setAttribute("aria-label", "開啟導覽選單");
+          }
+        });
+      }
+
+      // 2. Progressive enhancement: upgrade per-version buttons to direct setup.exe links with file sizes
+      var ALLOWED_PREFIX = "https://github.com/begin0808/studio0808-guard/releases/download/";
+      fetch("https://api.github.com/repos/begin0808/studio0808-guard/releases?per_page=20", {
+        headers: { "Accept": "application/vnd.github+json" }
+      })
+        .then(function (r) { if (!r.ok) throw new Error("fetch failed"); return r.json(); })
+        .then(function (list) {
+          if (!Array.isArray(list)) return;
+          var byTag = Object.create(null);
+          for (var i = 0; i < list.length; i++) {
+            var rel = list[i];
+            if (!rel || rel.draft || typeof rel.tag_name !== "string") continue;
+            var assets = Array.isArray(rel.assets) ? rel.assets : [];
+            var setup = assets.find(function (a) {
+              return a && typeof a.name === "string" && /-setup\.exe$/i.test(a.name) &&
+                typeof a.browser_download_url === "string" && a.browser_download_url.indexOf(ALLOWED_PREFIX) === 0;
+            });
+            if (setup) byTag[rel.tag_name] = setup;
+          }
+          var links = document.querySelectorAll("a[data-release-tag]");
+          for (var j = 0; j < links.length; j++) {
+            var link = links[j];
+            var tag = link.getAttribute("data-release-tag");
+            var asset = tag ? byTag[tag] : null;
+            if (asset) {
+              link.href = asset.browser_download_url;
+              var label = link.querySelector(".rel-dl-text");
+              var mb = asset.size ? "（" + (asset.size / (1024 * 1024)).toFixed(1) + " MB）" : "";
+              if (label) label.textContent = "直接下載 " + tag + mb;
+            }
+          }
+        })
+        .catch(function () {
+          // Graceful fallback: links stay pointing to GitHub release tag pages
+        });
+    })();
+  </script>
+</body>
+</html>

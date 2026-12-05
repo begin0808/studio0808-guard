@@ -290,7 +290,7 @@ jobs:
           bundles=(artifact/bundle/s8db-v*.bundle.zst)
           [[ ${#bundles[@]} -eq 1 ]] || { echo "::error::expected exactly one bundle"; exit 1; }
           cp "${bundles[0]}" artifact/bundle/manifest.json artifact/bundle/manifest.json.sig pages/guard/
-          cp website/index.html pages/index.html
+          cp -r website/. pages/
           touch pages/.nojekyll
 
       - uses: actions/upload-pages-artifact@v5
