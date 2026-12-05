@@ -167,9 +167,10 @@ Reset-Dir $VerifyDataDir
 New-Item -ItemType Directory -Path $FeedDir -Force | Out-Null
 
 if (-not $DbVersion) {
-    # 12-digit UTC yyyyMMddHHmm: strictly increasing across 6-hourly and manual runs,
-    # and numerically larger than the 10-digit yyyyMMddNN examples in ARCHITECTURE.md.
-    $DbVersion = (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmm')
+    # 12-digit Taiwan Time (UTC+8) yyyyMMddHHmm: intuitive local timestamp,
+    # strictly increasing across scheduled and manual runs, and strictly greater
+    # than earlier UTC-based versions (preserves Anti-Rollback monotonicity).
+    $DbVersion = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMddHHmm')
 }
 
 # --- 0. Locate / build the CLI ------------------------------------------------

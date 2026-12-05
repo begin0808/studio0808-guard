@@ -1062,7 +1062,7 @@
             </div>
             <h3>數位簽章驗證・防投毒</h3>
           </div>
-          <p>每 6 小時自動彙整公開威脅情報，強制通過數位簽章、防降級與系統檔零誤報閘門才熱更新，空檔永久防誤刪。</p>
+          <p>每 8 小時自動彙整公開威脅情報，強制通過數位簽章、防降級與系統檔零誤報閘門才熱更新，空檔永久防誤刪。</p>
         </article>
 
         <article class="feat">
@@ -1103,7 +1103,7 @@
             </div>
             <div>
               <h3>即時病毒碼更新站</h3>
-              <div class="feed-sub">每 6 小時全自動簽章發布，供軟體背景免費更新使用。</div>
+              <div class="feed-sub">每 8 小時全自動簽章發布（台灣時間 00:17 / 08:17 / 16:17），供軟體背景免費更新使用。</div>
             </div>
           </div>
           <span class="brand-tag" id="feed-badge">
@@ -1224,10 +1224,10 @@
           setText("feed-sha256", sha);
         })
         .catch(function () {
-          setText("live-pill-text", "數位簽章病毒碼伺服器 · 每 6 小時自動更新");
+          setText("live-pill-text", "數位簽章病毒碼伺服器 · 每 8 小時自動更新");
           setText("kpi-version", "自動更新");
           setText("feed-version", "請檢視更新清單");
-          setText("feed-time", "每 6 小時自動發布");
+          setText("feed-time", "每 8 小時自動發布");
           setText("feed-sha256", "請檢視 manifest.json");
         });
 
