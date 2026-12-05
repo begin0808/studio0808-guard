@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
-import { useGuard } from "./state/GuardContext";
 import { LightShell } from "./light/LightShell";
-import { DarkShell } from "./dark/DarkShell";
 import { DropZone } from "./components/DropZone";
 import { ToastStack } from "./components/common";
 
 /**
- * Persona switcher. Both shells read the same GuardProvider store, so toggling
- * swaps the whole layout while scans, threats and connection state continue.
+ * Unified Simple Light interface. All protection controls, live scan telemetry,
+ * quarantine vault, signature updater and advanced safety limits live in one
+ * consistent, fluid bright design.
  */
 export function App() {
-  const { persona } = useGuard();
   return (
     <>
-      {persona === "dark" ? <DarkShell /> : <LightShell />}
+      <LightShell />
       <DropZone />
       <ToastStack />
     </>

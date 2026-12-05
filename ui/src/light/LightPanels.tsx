@@ -1,30 +1,55 @@
 // SPDX-License-Identifier: MPL-2.0
-// Clean white rounded sub-pages of the Simple Light persona.
+// Unified Simple Light sub-pages: integrates all standard protection controls,
+// privacy guarantees, searchable quarantine vault, Ed25519 signature updater,
+// advanced anti-zip-bomb safety limits, live scan progress and localised
+// activity logs in one cohesive, responsive bright design.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  Activity,
   BadgeCheck,
   CheckCircle2,
+  Clock,
   CloudDownload,
+  Cpu,
+  Database,
+  FileKey2,
   FolderInput,
+  Gauge,
   Info,
+  KeyRound,
   Loader2,
   LockKeyhole,
   RotateCcw,
+  Search,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
+  Square,
   Trash2,
   UserX,
+  Zap,
 } from "lucide-react";
-import { dbVersionDate, formatBytes, formatDate, formatDateTime, formatDuration, threatName } from "../lib/format";
-import type { QuarantineEntry } from "../lib/types";
+import {
+  dbVersionDate,
+  formatBytes,
+  formatDate,
+  formatDateTime,
+  formatDuration,
+  formatUptime,
+  localizeDaemonMessage,
+  safeDisplay,
+  threatName,
+} from "../lib/format";
+import { CONFIG_LIMITS, type AppConfig, type QuarantineEntry } from "../lib/types";
 import { useGuard } from "../state/GuardContext";
 import { CopyButton, SafeText, ShieldLogo, Toggle } from "../components/common";
 import { RestoreDialog, ShredDialog } from "../components/VaultDialogs";
+import { APP_VERSION } from "./LightShell";
 
 function Section({ title, children, icon }: { title: string; children: ReactNode; icon?: ReactNode }) {
   return (
-    <section className="rounded-2xl border border-slate-100 bg-slate-50/60 p-5">
+    <section className="rounded-2xl border border-slate-200/70 bg-slate-50/70 p-4 sm:p-5">
       <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
         {icon}
         {title}
@@ -37,21 +62,30 @@ function Section({ title, children, icon }: { title: string; children: ReactNode
 function SettingRow({
   title,
   desc,
-  badge,
+  statusBadge,
   control,
 }: {
   title: string;
   desc: string;
-  badge?: string;
+  statusBadge?: { label: string; active: boolean };
   control: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-4 border-b border-slate-100 py-4 last:border-b-0">
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 font-medium text-slate-800">
-          {title}
-          {badge && (
-            <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600">{badge}</span>
+    <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/60 py-4 last:border-b-0">
+      <div className="min-w-[220px] flex-1">
+        <div className="flex flex-wrap items-center gap-2 font-medium text-slate-800">
+          <span>{title}</span>
+          {statusBadge && (
+            <span
+              className={[
+                "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                statusBadge.active
+                  ? "bg-emerald-100 text-emerald-700"
+                  : "bg-slate-200/80 text-slate-600",
+              ].join(" ")}
+            >
+              {statusBadge.label}
+            </span>
           )}
         </div>
         <div className="mt-0.5 text-sm text-slate-500">{desc}</div>
@@ -61,7 +95,7 @@ function SettingRow({
   );
 }
 
-export function SensitivityPicker({ value, onChange, dark }: { value: number; onChange: (v: number) => void; dark?: boolean }) {
+export function SensitivityPicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
   const { t, connected } = useGuard();
   const opts: Array<[number, string]> = [
     [1, t("sensConservative")],
@@ -69,7 +103,7 @@ export function SensitivityPicker({ value, onChange, dark }: { value: number; on
     [3, t("sensAggressive")],
   ];
   return (
-    <div className={`inline-flex rounded-full p-1 ${dark ? "bg-slate-800" : "bg-slate-100"}`} role="radiogroup">
+    <div className="inline-flex rounded-full bg-slate-200/70 p-1" role="radiogroup">
       {opts.map(([v, label]) => (
         <button
           key={v}
@@ -81,12 +115,8 @@ export function SensitivityPicker({ value, onChange, dark }: { value: number; on
           className={[
             "rounded-full px-4 py-1.5 text-sm transition disabled:opacity-50",
             value === v
-              ? dark
-                ? "bg-emerald-500 font-semibold text-slate-950"
-                : "bg-white font-semibold text-guard-green shadow"
-              : dark
-                ? "text-slate-400 hover:text-slate-200"
-                : "text-slate-500 hover:text-slate-700",
+              ? "bg-white font-semibold text-guard-green shadow-sm"
+              : "text-slate-600 hover:text-slate-800",
           ].join(" ")}
         >
           {label}
@@ -97,16 +127,52 @@ export function SensitivityPicker({ value, onChange, dark }: { value: number; on
 }
 
 export function ProtectionPanel() {
-  const { t, config, patchConfig, connected, status } = useGuard();
+  const { t, config, patchConfig, saveConfig, connected, status } = useGuard();
+  const [limitsDraft, setLimitsDraft] = useState<Pick<
+    AppConfig,
+    "max_file_size_mb" | "max_archive_depth" | "max_archive_extract_mb"
+  > | null>(null);
+  const [savingLimits, setSavingLimits] = useState(false);
+
+  useEffect(() => {
+    if (config) {
+      setLimitsDraft({
+        max_file_size_mb: config.max_file_size_mb,
+        max_archive_depth: config.max_archive_depth,
+        max_archive_extract_mb: config.max_archive_extract_mb,
+      });
+    }
+  }, [config]);
+
+  const limitsDirty =
+    !!config &&
+    !!limitsDraft &&
+    (limitsDraft.max_file_size_mb !== config.max_file_size_mb ||
+      limitsDraft.max_archive_depth !== config.max_archive_depth ||
+      limitsDraft.max_archive_extract_mb !== config.max_archive_extract_mb);
+
+  const clampInt = (raw: string, min: number, max: number) => {
+    const n = Math.trunc(Number(raw));
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min;
+  };
+
   const cfg = config;
   return (
     <div className="space-y-5">
       <p className="text-sm text-slate-500">{t("protectionDesc")}</p>
+
       <Section title={t("protectionTitle")} icon={<ShieldCheck size={16} className="text-guard-green" />}>
         <SettingRow
           title={t("realtime")}
           desc={t("realtimeDesc")}
-          badge={t("phase2")}
+          statusBadge={
+            status
+              ? {
+                  label: status.realtime_shield_active ? t("shieldActive") : t("shieldInactive"),
+                  active: status.realtime_shield_active,
+                }
+              : undefined
+          }
           control={
             <Toggle
               label={t("realtime")}
@@ -119,7 +185,14 @@ export function ProtectionPanel() {
         <SettingRow
           title={t("canary")}
           desc={t("canaryDesc")}
-          badge={t("phase2")}
+          statusBadge={
+            status
+              ? {
+                  label: status.canary_shield_active ? t("shieldActive") : t("shieldInactive"),
+                  active: status.canary_shield_active,
+                }
+              : undefined
+          }
           control={
             <Toggle
               label={t("canary")}
@@ -152,18 +225,121 @@ export function ProtectionPanel() {
           }
         />
       </Section>
-      {status && (
-        <div className="flex gap-3 text-xs text-slate-500">
-          <span>
-            {t("realtime")}: {status.realtime_shield_active ? t("shieldActive") : t("shieldInactive")}
-          </span>
-          <span>·</span>
-          <span>
-            {t("canary")}: {status.canary_shield_active ? t("shieldActive") : t("shieldInactive")}
-          </span>
-        </div>
+
+      {/* Advanced scan & archive safety limits (unified from former dark Policy view) */}
+      {cfg && limitsDraft && (
+        <Section title={t("policyLimits")} icon={<SlidersHorizontal size={16} className="text-guard-green" />}>
+          <div className="divide-y divide-slate-200/60">
+            <NumberRow
+              label={t("maxFileSize")}
+              desc={t("maxFileSizeDesc")}
+              value={limitsDraft.max_file_size_mb}
+              min={1}
+              max={CONFIG_LIMITS.maxFileSizeMb}
+              disabled={!connected}
+              onChange={(v) =>
+                setLimitsDraft((d) =>
+                  d ? { ...d, max_file_size_mb: clampInt(v, 1, CONFIG_LIMITS.maxFileSizeMb) } : d,
+                )
+              }
+            />
+            <NumberRow
+              label={t("maxDepth")}
+              desc={t("maxDepthDesc")}
+              value={limitsDraft.max_archive_depth}
+              min={1}
+              max={CONFIG_LIMITS.maxArchiveDepth}
+              disabled={!connected}
+              onChange={(v) =>
+                setLimitsDraft((d) =>
+                  d ? { ...d, max_archive_depth: clampInt(v, 1, CONFIG_LIMITS.maxArchiveDepth) } : d,
+                )
+              }
+            />
+            <NumberRow
+              label={t("maxExtract")}
+              desc={t("maxExtractDesc")}
+              value={limitsDraft.max_archive_extract_mb}
+              min={1}
+              max={CONFIG_LIMITS.maxArchiveExtractMb}
+              disabled={!connected}
+              onChange={(v) =>
+                setLimitsDraft((d) =>
+                  d ? { ...d, max_archive_extract_mb: clampInt(v, 1, CONFIG_LIMITS.maxArchiveExtractMb) } : d,
+                )
+              }
+            />
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-3 border-t border-slate-200/60 pt-4">
+            {limitsDirty && <span className="text-xs font-medium text-amber-600">{t("unsaved")}</span>}
+            <button
+              type="button"
+              disabled={!limitsDirty || savingLimits}
+              onClick={() =>
+                setLimitsDraft({
+                  max_file_size_mb: cfg.max_file_size_mb,
+                  max_archive_depth: cfg.max_archive_depth,
+                  max_archive_extract_mb: cfg.max_archive_extract_mb,
+                })
+              }
+              className="rounded-full border border-slate-200 bg-white px-4 py-1.5 text-sm text-slate-600 hover:border-slate-300 disabled:opacity-40"
+            >
+              {t("revert")}
+            </button>
+            <button
+              type="button"
+              disabled={!limitsDirty || savingLimits || !connected}
+              onClick={async () => {
+                setSavingLimits(true);
+                await saveConfig({ ...cfg, ...limitsDraft });
+                setSavingLimits(false);
+              }}
+              className="inline-flex items-center gap-2 rounded-full bg-guard-green px-5 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-40"
+            >
+              {savingLimits && <Loader2 size={14} className="animate-spin" />}
+              {t("save")}
+            </button>
+          </div>
+        </Section>
       )}
     </div>
+  );
+}
+
+function NumberRow({
+  label,
+  desc,
+  value,
+  min,
+  max,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  desc: string;
+  value: number;
+  min: number;
+  max: number;
+  disabled?: boolean;
+  onChange: (raw: string) => void;
+}) {
+  return (
+    <label className="flex flex-wrap items-center justify-between gap-4 py-3.5">
+      <span className="min-w-[200px] flex-1">
+        <span className="block text-sm font-medium text-slate-800">{label}</span>
+        <span className="block text-xs text-slate-500">{desc}</span>
+      </span>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-28 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-right font-mono text-sm font-semibold text-slate-800 focus:border-guard-green focus:outline-none disabled:opacity-50"
+      />
+    </label>
   );
 }
 
@@ -174,8 +350,8 @@ export function PrivacyPanel() {
     <div className="space-y-5">
       <div
         className={[
-          "flex items-center gap-5 rounded-2xl border p-6 transition",
-          offline ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white",
+          "flex flex-wrap items-center gap-5 rounded-2xl border p-5 transition sm:p-6",
+          offline ? "border-emerald-200 bg-emerald-50/80" : "border-slate-200 bg-white",
         ].join(" ")}
       >
         <div
@@ -186,14 +362,14 @@ export function PrivacyPanel() {
         >
           <LockKeyhole size={30} />
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-xl font-semibold text-slate-800">🔒 {t("offlineTitle")}</div>
+        <div className="min-w-[220px] flex-1">
+          <div className="text-xl font-semibold text-slate-800">{t("offlineTitle")}</div>
           <p className="mt-1 text-sm leading-relaxed text-slate-600">{t("offlineDesc")}</p>
           <div className={`mt-2 text-sm font-medium ${offline ? "text-guard-green" : "text-slate-500"}`}>
             {offline ? t("offlineOn") : t("offlineOff")}
           </div>
         </div>
-        <div className="scale-125">
+        <div className="scale-110 sm:scale-125">
           <Toggle
             label={t("offlineTitle")}
             checked={offline}
@@ -209,14 +385,14 @@ export function PrivacyPanel() {
 
       {config && (
         <Section title={t("cloudEndpoint")} icon={<Info size={16} className="text-slate-400" />}>
-          <dl className="space-y-2 text-sm">
+          <dl className="space-y-2.5 text-sm">
             <div>
               <dt className="text-xs text-slate-400">{t("cloudEndpoint")}</dt>
-              <dd className="selectable break-all font-mono text-slate-600">{config.cloud_endpoint_url}</dd>
+              <dd className="selectable break-all font-mono text-slate-700">{config.cloud_endpoint_url}</dd>
             </div>
             <div>
               <dt className="text-xs text-slate-400">{t("updateEndpoint")}</dt>
-              <dd className="selectable break-all font-mono text-slate-600">{config.update_manifest_url}</dd>
+              <dd className="selectable break-all font-mono text-slate-700">{config.update_manifest_url}</dd>
             </div>
           </dl>
         </Section>
@@ -227,69 +403,103 @@ export function PrivacyPanel() {
 
 export function VaultPanel() {
   const { t, quarantine } = useGuard();
+  const [query, setQuery] = useState("");
   const [restoring, setRestoring] = useState<QuarantineEntry | null>(null);
   const [shredding, setShredding] = useState<QuarantineEntry | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return quarantine;
+    return quarantine.filter(
+      (e) =>
+        e.threat_name.toLowerCase().includes(q) ||
+        e.original_path.toLowerCase().includes(q) ||
+        e.sha256.toLowerCase().includes(q),
+    );
+  }, [quarantine, query]);
+
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-500">{t("vaultDesc")}</p>
+      {quarantine.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs font-medium text-slate-500">{t("vaultCount", { n: quarantine.length })}</div>
+          <label className="relative flex w-full max-w-sm items-center">
+            <Search size={15} className="pointer-events-none absolute left-3 text-slate-400" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("vaultSearchPlaceholder")}
+              className="w-full rounded-full border border-slate-200 bg-white py-1.5 pr-3 pl-9 text-sm text-slate-700 placeholder:text-slate-400 focus:border-guard-green focus:outline-none"
+            />
+          </label>
+        </div>
+      )}
+
       {quarantine.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-slate-200 py-14 text-slate-400">
           <ShieldCheck size={42} strokeWidth={1.4} />
           {t("vaultEmpty")}
         </div>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-400">
+          {t("vaultNoMatches")}
+        </div>
       ) : (
-        <>
-          <div className="text-xs text-slate-400">{t("vaultCount", { n: quarantine.length })}</div>
-          <ul className="space-y-3">
-            {quarantine.map((e) => (
-              <li key={e.id} className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
-                <div className="flex items-start gap-3">
-                  <ShieldAlert size={20} className="mt-0.5 shrink-0 text-rose-500" />
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold text-slate-800">
-                      <SafeText text={e.threat_name} />
-                    </div>
-                    <SafeText text={e.original_path} title className="selectable mt-0.5 block truncate font-mono text-xs text-slate-500" />
-                    <div className="mt-1 flex items-center gap-1 font-mono text-[11px] text-slate-400">
-                      <span className="selectable truncate">{e.sha256}</span>
-                      <CopyButton text={e.sha256} />
-                    </div>
-                    <div className="mt-1 text-xs text-slate-400">
-                      {formatDateTime(e.quarantined_at)} · {formatBytes(e.original_size_bytes)}
-                    </div>
+        <ul className="space-y-3">
+          {filtered.map((e) => (
+            <li key={e.id} className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-start gap-3">
+                <ShieldAlert size={20} className="mt-0.5 shrink-0 text-rose-500" />
+                <div className="min-w-[200px] flex-1">
+                  <div className="font-semibold text-slate-800">
+                    <SafeText text={e.threat_name} />
                   </div>
-                  <div className="flex shrink-0 flex-col gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setRestoring(e)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:border-sky-300 hover:text-sky-600"
-                    >
-                      <RotateCcw size={13} />
-                      {t("restore")}
-                    </button>
-                    <button
-                      type="button"
-                      disabled
-                      title={t("excludeUnavailable")}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-100 px-3 py-1.5 text-xs text-slate-300"
-                    >
-                      <BadgeCheck size={13} />
-                      {t("exclude")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShredding(e)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:border-rose-300 hover:text-rose-600"
-                    >
-                      <Trash2 size={13} />
-                      {t("shred")}
-                    </button>
+                  <SafeText
+                    text={e.original_path}
+                    title
+                    className="selectable mt-0.5 block truncate font-mono text-xs text-slate-500"
+                  />
+                  <div className="mt-1 flex items-center gap-1 font-mono text-[11px] text-slate-400">
+                    <span className="selectable truncate">{e.sha256}</span>
+                    <CopyButton text={e.sha256} />
+                  </div>
+                  <div className="mt-1 text-xs text-slate-400">
+                    {formatDateTime(e.quarantined_at)} · {formatBytes(e.original_size_bytes)}
                   </div>
                 </div>
-              </li>
-            ))}
-          </ul>
-        </>
+                <div className="flex shrink-0 flex-wrap gap-1.5 sm:flex-col">
+                  <button
+                    type="button"
+                    onClick={() => setRestoring(e)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:border-sky-300 hover:text-sky-600"
+                  >
+                    <RotateCcw size={13} />
+                    {t("restore")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled
+                    title={t("excludeUnavailable")}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-100 px-3 py-1.5 text-xs text-slate-300"
+                  >
+                    <BadgeCheck size={13} />
+                    {t("exclude")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShredding(e)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:border-rose-300 hover:text-rose-600"
+                  >
+                    <Trash2 size={13} />
+                    {t("shred")}
+                  </button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
       <RestoreDialog entry={restoring} onClose={() => setRestoring(null)} />
       <ShredDialog entry={shredding} onClose={() => setShredding(null)} />
@@ -298,34 +508,66 @@ export function VaultPanel() {
 }
 
 export function UpdatePanel() {
-  const { t, status, config, lastUpdateCheck, updating, importing, checkUpdates, importOfflineBundle, updateLog, connected } =
+  const { t, lang, status, config, lastUpdateCheck, updating, importing, checkUpdates, importOfflineBundle, updateLog, connected } =
     useGuard();
   const offline = !!config?.offline_mode;
   const ver = status?.db_version ?? 0;
+
+  const steps: Array<{ icon: ReactNode; title: string; desc: string }> = [
+    { icon: <KeyRound size={15} />, title: t("sigStep1Title"), desc: t("sigStep1Desc") },
+    { icon: <FileKey2 size={15} />, title: t("sigStep2Title"), desc: t("sigStep2Desc") },
+    { icon: <ShieldCheck size={15} />, title: t("sigStep3Title"), desc: t("sigStep3Desc") },
+    { icon: <Gauge size={15} />, title: t("sigStep4Title"), desc: t("sigStep4Desc") },
+    { icon: <Zap size={15} />, title: t("sigStep5Title"), desc: t("sigStep5Desc") },
+  ];
+
   return (
     <div className="space-y-5">
-      <div className="flex items-center gap-5 rounded-2xl border border-emerald-100 bg-emerald-50/70 p-5">
+      <div className="flex flex-wrap items-center gap-5 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 p-5">
         <div className="relative">
-          <ShieldLogo size={56} />
-          <CheckCircle2 size={22} className="absolute -right-1 -bottom-1 rounded-full bg-white text-guard-green" />
+          <ShieldLogo size={54} />
+          <CheckCircle2 size={20} className="absolute -right-1 -bottom-1 rounded-full bg-white text-guard-green" />
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[220px] flex-1">
           <div className="text-lg font-semibold text-slate-800">{t("sigTitle")}</div>
           <p className="mt-0.5 text-sm text-slate-600">{t("sigDesc")}</p>
-          <div className="mt-1 text-xs font-medium text-guard-green">✓ {t("sigChecks")}</div>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
-        <div className="rounded-2xl border border-slate-100 bg-white p-4">
+      {/* 5-step cryptographic verification pipeline in clear Chinese */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+        {steps.map((s, idx) => (
+          <div key={idx} className="rounded-xl border border-slate-200/70 bg-slate-50/80 p-3">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-guard-green">
+              {s.icon}
+              <span>{s.title}</span>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">{s.desc}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="rounded-2xl border border-slate-200/70 bg-white p-4">
           <div className="text-xs text-slate-400">{t("currentDb")}</div>
-          <div className="mt-1 font-mono text-2xl font-semibold text-slate-800">{ver ? `v${ver}` : "—"}</div>
-          <div className="text-xs text-slate-400">{dbVersionDate(ver) ?? ""}</div>
+          <div className="mt-1 break-all font-mono text-xl font-semibold text-slate-800 sm:text-2xl">
+            {ver ? `v${ver}` : "—"}
+          </div>
+          <div className="mt-0.5 text-xs text-slate-400">{dbVersionDate(ver) ?? ""}</div>
         </div>
-        <div className="rounded-2xl border border-slate-100 bg-white p-4">
+        <div className="rounded-2xl border border-slate-200/70 bg-white p-4">
           <div className="text-xs text-slate-400">{t("lastCheck")}</div>
-          <div className="mt-1 text-2xl font-semibold text-slate-800">{lastUpdateCheck ? formatDate(lastUpdateCheck) : "—"}</div>
-          <div className="text-xs text-slate-400">{lastUpdateCheck ? formatDateTime(lastUpdateCheck) : ""}</div>
+          <div className="mt-1 text-xl font-semibold text-slate-800 sm:text-2xl">
+            {lastUpdateCheck ? formatDate(lastUpdateCheck) : "—"}
+          </div>
+          <div className="mt-0.5 text-xs text-slate-400">{lastUpdateCheck ? formatDateTime(lastUpdateCheck) : ""}</div>
+        </div>
+        <div className="rounded-2xl border border-slate-200/70 bg-white p-4">
+          <div className="text-xs text-slate-400">{t("modeLabel")}</div>
+          <div className={`mt-1 text-xl font-semibold sm:text-2xl ${offline ? "text-amber-600" : "text-guard-green"}`}>
+            {offline ? t("airGapped") : connected ? t("online") : t("offline")}
+          </div>
+          <div className="mt-0.5 text-xs text-slate-400">{offline ? t("offlineOn") : t("offlineOff")}</div>
         </div>
       </div>
 
@@ -335,7 +577,7 @@ export function UpdatePanel() {
           onClick={() => void checkUpdates()}
           disabled={!connected || offline || updating}
           title={offline ? t("onlineDisabledOffline") : undefined}
-          className="inline-flex items-center gap-2 rounded-full bg-guard-green px-5 py-2.5 text-sm font-semibold text-white shadow hover:bg-guard-green-dark disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-full bg-guard-green px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-50"
         >
           {updating ? <Loader2 size={16} className="animate-spin" /> : <CloudDownload size={16} />}
           {updating ? t("checking") : t("checkNow")}
@@ -357,16 +599,20 @@ export function UpdatePanel() {
         {updateLog.length === 0 ? (
           <div className="text-sm text-slate-400">{t("updateLogEmpty")}</div>
         ) : (
-          <ul className="max-h-48 space-y-1.5 overflow-auto text-sm">
+          <ul className="max-h-56 space-y-2 overflow-auto text-sm">
             {updateLog.map((u, i) => (
-              <li key={`${u.at}-${i}`} className="flex gap-3">
+              <li key={`${u.at}-${i}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
                 <span className="shrink-0 font-mono text-xs text-slate-400">{formatDateTime(u.at)}</span>
                 <span
                   className={
-                    u.tone === "error" ? "text-rose-600" : u.tone === "ok" ? "text-guard-green" : "text-slate-600"
+                    u.tone === "error"
+                      ? "text-rose-600"
+                      : u.tone === "ok"
+                        ? "font-medium text-guard-green"
+                        : "text-slate-600"
                   }
                 >
-                  {u.message}
+                  {localizeDaemonMessage(u.message, lang)}
                 </span>
               </li>
             ))}
@@ -379,18 +625,119 @@ export function UpdatePanel() {
 
 export function ReportsPanel() {
   const g = useGuard();
-  const { t, history, threats, scanTypeLabel } = g;
+  const { t, lang, status, config, connected, quarantine, pendingThreats, jobs, history, threats, eventLog, scanTypeLabel } = g;
   const visibleThreats = threats.slice(0, 50);
+  const offline = status?.offline_mode ?? config?.offline_mode ?? false;
+
+  const eventKindLabel = (kind: string): string => {
+    switch (kind) {
+      case "ThreatDetected":
+        return t("eventKindThreat");
+      case "ScanStarted":
+        return t("eventKindScanStart");
+      case "ScanCompleted":
+        return t("eventKindScanDone");
+      case "UpdateStatus":
+        return t("eventKindUpdate");
+      case "ShieldAlert":
+        return t("eventKindShield");
+      case "Connection":
+        return t("eventKindConnection");
+      default:
+        return kind;
+    }
+  };
+
   return (
     <div className="space-y-5">
+      {/* System protection overview (replaces Dark Command Dashboard metrics with fluid responsive cards) */}
+      <Section title={t("systemOverview")} icon={<Activity size={16} className="text-guard-green" />}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <MetricCard
+            icon={<ShieldCheck size={15} />}
+            label={t("cardShield")}
+            value={!connected ? t("offline") : pendingThreats.length > 0 ? t("degraded") : t("armed")}
+            sub={offline ? t("airGapped") : connected ? t("online") : undefined}
+            tone={!connected ? "muted" : pendingThreats.length > 0 ? "warn" : "green"}
+          />
+          <MetricCard
+            icon={<Clock size={15} />}
+            label={t("cardUptime")}
+            value={status ? formatUptime(status.uptime_seconds, lang) : "—"}
+            sub={status ? `v${status.version}` : undefined}
+          />
+          <MetricCard
+            icon={<Database size={15} />}
+            label={t("cardDb")}
+            value={status && status.db_version ? `v${status.db_version}` : "—"}
+            sub={dbVersionDate(status?.db_version) ?? undefined}
+            mono
+          />
+          <MetricCard
+            icon={<Cpu size={15} />}
+            label={t("cardJobs")}
+            value={status ? String(status.active_scan_jobs) : "—"}
+            tone={(status?.active_scan_jobs ?? 0) > 0 ? "green" : "default"}
+          />
+          <MetricCard
+            icon={<ShieldAlert size={15} />}
+            label={t("cardQuarantine")}
+            value={String(quarantine.length)}
+            tone={quarantine.length > 0 ? "warn" : "default"}
+          />
+        </div>
+      </Section>
+
+      {/* Active live scan jobs (if any) */}
+      {jobs.length > 0 && (
+        <Section title={t("liveScanTitle")} icon={<Loader2 size={16} className="animate-spin text-guard-green" />}>
+          <ul className="space-y-3">
+            {jobs.map((job) => {
+              const rate = job.rateHistory.length > 0 ? job.rateHistory[job.rateHistory.length - 1]! : 0;
+              return (
+                <li key={job.jobId} className="rounded-xl border border-emerald-200/70 bg-white p-4 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="font-semibold text-slate-800">{scanTypeLabel(job.scanType)}</div>
+                      <div className="mt-0.5 text-xs text-slate-500">
+                        {t("telemetryScanned")}：{job.scannedFiles.toLocaleString()} · {t("telemetryThreats")}：{job.threatsFound} ·{" "}
+                        {t("telemetryThroughput")}：{rate.toLocaleString()} /s · {t("telemetryElapsed")}：
+                        {formatDuration(Date.now() - job.startedAt)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={job.cancelling}
+                      onClick={() => void g.cancelScan(job.jobId)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:border-rose-300 hover:text-rose-600 disabled:opacity-50"
+                    >
+                      <Square size={10} fill="currentColor" />
+                      {t("heroStop")}
+                    </button>
+                  </div>
+                  {job.currentPath && (
+                    <div
+                      className="mt-2 truncate font-mono text-xs text-slate-400"
+                      title={safeDisplay(job.currentPath)}
+                    >
+                      {safeDisplay(job.currentPath)}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
+
       <Section title={t("threatListTitle")} icon={<ShieldAlert size={16} className="text-rose-500" />}>
         {visibleThreats.length === 0 ? (
           <div className="text-sm text-slate-400">{t("threatListEmpty")}</div>
         ) : (
           <ul className="space-y-2">
             {visibleThreats.map((th) => (
-              <li key={th.key} className="flex items-center gap-3 rounded-xl bg-white p-3 shadow-sm">
-                <div className="min-w-0 flex-1">
+              <li key={th.key} className="flex flex-wrap items-center gap-3 rounded-xl bg-white p-3 shadow-sm">
+                <div className="min-w-[200px] flex-1">
                   <div className="text-sm font-semibold text-slate-800">
                     <SafeText text={threatName(th.report.verdict)} />
                   </div>
@@ -436,8 +783,11 @@ export function ReportsPanel() {
         ) : (
           <ul className="space-y-2">
             {history.map((s) => (
-              <li key={s.job_id} className="grid grid-cols-[1.4fr_repeat(5,1fr)] items-center gap-2 rounded-xl bg-white p-3 text-sm shadow-sm">
-                <div>
+              <li
+                key={s.job_id}
+                className="grid grid-cols-2 items-center gap-3 rounded-xl bg-white p-3.5 text-sm shadow-sm sm:grid-cols-[1.5fr_repeat(5,1fr)]"
+              >
+                <div className="col-span-2 sm:col-span-1">
                   <div className="font-semibold text-slate-800">{scanTypeLabel(s.scan_type)}</div>
                   <div className="text-xs text-slate-400">
                     {formatDateTime(s.completed_at)} · {s.cancelled ? t("repCancelled") : t("repDone")}
@@ -453,6 +803,72 @@ export function ReportsPanel() {
           </ul>
         )}
       </Section>
+
+      <Section title={t("eventStream")}>
+        {eventLog.length === 0 ? (
+          <div className="text-sm text-slate-400">{t("eventStreamEmpty")}</div>
+        ) : (
+          <ul className="max-h-56 space-y-1.5 overflow-auto text-sm">
+            {eventLog.slice(0, 30).map((e) => (
+              <li key={e.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                <span className="shrink-0 font-mono text-xs text-slate-400">{formatDateTime(e.at).slice(11)}</span>
+                <span
+                  className={[
+                    "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                    e.tone === "danger"
+                      ? "bg-rose-100 text-rose-700"
+                      : e.tone === "warn"
+                        ? "bg-amber-100 text-amber-700"
+                        : e.tone === "ok"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-sky-100 text-sky-700",
+                  ].join(" ")}
+                >
+                  {eventKindLabel(e.kind)}
+                </span>
+                <span className="min-w-0 flex-1 break-all text-slate-600">{localizeDaemonMessage(e.text, lang)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+function MetricCard({
+  icon,
+  label,
+  value,
+  sub,
+  tone = "default",
+  mono,
+}: {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  sub?: string;
+  tone?: "default" | "green" | "warn" | "muted";
+  mono?: boolean;
+}) {
+  const toneClass =
+    tone === "green"
+      ? "text-guard-green"
+      : tone === "warn"
+        ? "text-amber-600"
+        : tone === "muted"
+          ? "text-slate-400"
+          : "text-slate-800";
+  return (
+    <div className="min-w-0 rounded-xl border border-slate-200/70 bg-white p-3.5 shadow-xs">
+      <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+        <span className="truncate">{label}</span>
+        <span className="shrink-0 text-slate-400">{icon}</span>
+      </div>
+      <div className={`mt-1.5 break-all text-lg font-semibold ${toneClass} ${mono ? "font-mono text-base" : ""}`}>
+        {value}
+      </div>
+      {sub && <div className="mt-0.5 truncate text-[11px] text-slate-400">{sub}</div>}
     </div>
   );
 }
@@ -483,9 +899,9 @@ export function AboutPanel() {
       </div>
       <p className="text-sm leading-relaxed text-slate-600">{t("aboutDesc")}</p>
       <Section title={t("aboutTitle")}>
-        <dl className="grid grid-cols-[140px_1fr] gap-y-2 text-sm">
+        <dl className="grid grid-cols-1 gap-y-2 text-sm sm:grid-cols-[140px_1fr]">
           <dt className="text-slate-400">{t("aboutUi")}</dt>
-          <dd className="font-mono text-slate-700">v0.1.0</dd>
+          <dd className="font-mono text-slate-700">v{APP_VERSION}</dd>
           <dt className="text-slate-400">{t("aboutDaemon")}</dt>
           <dd className="font-mono text-slate-700">{status ? `v${status.version}` : "—"}</dd>
           <dt className="text-slate-400">{t("aboutEndpoint")}</dt>

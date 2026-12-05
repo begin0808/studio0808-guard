@@ -16,7 +16,7 @@ import {
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, isTauri, onConnection, onDaemonEvent, onTrayAction, toUiError } from "../lib/ipc";
 import { translate, type DictKey, type Lang } from "../lib/i18n";
-import { fileName, safeDisplay, threatName, verdictClass } from "../lib/format";
+import { fileName, localizeDaemonMessage, safeDisplay, threatName, verdictClass } from "../lib/format";
 import type {
   AppConfig,
   DaemonStatus,
@@ -162,9 +162,7 @@ function threatKey(jobId: string | null, r: FileScanReport): string {
 
 export function GuardProvider({ children }: { children: ReactNode }) {
   const tauri = isTauri();
-  const [persona, setPersonaState] = useState<Persona>(() =>
-    loadString(KEYS.persona, ["light", "dark"] as const, "light"),
-  );
+  const [persona, setPersonaState] = useState<Persona>("light");
   const [lang, setLang] = useState<Lang>(() => loadString(KEYS.lang, ["zh-TW", "en"] as const, "zh-TW"));
   const [connected, setConnected] = useState(false);
   const [endpoint, setEndpoint] = useState("");
@@ -250,7 +248,13 @@ export function GuardProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const pushUpdateLog = useCallback((message: string, tone: UpdateLogEntry["tone"]) => {
-    setUpdateLog((log) => [{ at: Date.now(), message, tone }, ...log].slice(0, MAX_UPDATE_LOG));
+    setUpdateLog((log) => {
+      // Avoid immediate duplicate lines when daemon push event & RPC result carry the same message.
+      if (log.length > 0 && log[0]!.message === message && Date.now() - log[0]!.at < 3000) {
+        return log;
+      }
+      return [{ at: Date.now(), message, tone }, ...log].slice(0, MAX_UPDATE_LOG);
+    });
   }, []);
 
   // ---- data refresh --------------------------------------------------------
@@ -375,20 +379,23 @@ export function GuardProvider({ children }: { children: ReactNode }) {
         }
         pushEvent(
           "ScanCompleted",
-          `${label} · ${s.scanned_files} files · ${s.threats_found} threats · ${s.duration_ms} ms${s.cancelled ? " · cancelled" : ""}`,
+          langRef.current === "zh-TW"
+            ? `${label} · 已掃描 ${s.scanned_files.toLocaleString()} 個檔案 · ${s.threats_found} 個威脅 · ${s.duration_ms} 毫秒${s.cancelled ? " · 已中止" : ""}`
+            : `${label} · ${s.scanned_files} files · ${s.threats_found} threats · ${s.duration_ms} ms${s.cancelled ? " · cancelled" : ""}`,
           s.threats_found > 0 ? "danger" : "ok",
         );
         void refreshQuarantine();
         void refreshStatus();
       } else if ("UpdateStatus" in ev) {
         const u = ev.UpdateStatus;
-        pushUpdateLog(u.message, u.in_progress ? "progress" : "info");
-        pushEvent("UpdateStatus", u.message, "info");
+        const localized = localizeDaemonMessage(u.message, langRef.current);
+        pushUpdateLog(localized, u.in_progress ? "progress" : /failed|失敗/i.test(localized) ? "error" : "ok");
+        pushEvent("UpdateStatus", localized, /failed|失敗/i.test(localized) ? "warn" : "info");
         if (!u.in_progress) void refreshStatus();
       } else if ("ShieldAlert" in ev) {
         const a = ev.ShieldAlert;
-        pushEvent("ShieldAlert", `${a.shield_type}: ${safeDisplay(a.path)} → ${a.action_taken}`, "danger");
-        toast("warn", `${a.shield_type}: ${fileName(safeDisplay(a.path))} → ${a.action_taken}`);
+        pushEvent("ShieldAlert", `${a.shield_type}：${safeDisplay(a.path)} → ${a.action_taken}`, "danger");
+        toast("warn", `${a.shield_type}：${fileName(safeDisplay(a.path))} → ${a.action_taken}`);
       }
     },
     [pushEvent, pushUpdateLog, refreshQuarantine, refreshStatus, toast],
@@ -402,7 +409,11 @@ export function GuardProvider({ children }: { children: ReactNode }) {
       onConnection((s) => {
         setEndpoint(s.endpoint);
         setConnected(s.connected);
-        pushEvent("Connection", s.connected ? "connected" : "disconnected", s.connected ? "ok" : "warn");
+        pushEvent(
+          "Connection",
+          localizeDaemonMessage(s.connected ? "connected" : "disconnected", langRef.current),
+          s.connected ? "ok" : "warn",
+        );
         if (s.connected) void refreshAll();
         else setStatus(null);
       }),
@@ -479,7 +490,7 @@ export function GuardProvider({ children }: { children: ReactNode }) {
               ],
         );
         toast("info", tNow("scanStarted", { type: scanTypeLabel(type) }));
-        pushEvent("ScanStarted", `${type} · job ${jobId}`, "info");
+        pushEvent("ScanStarted", `${scanTypeLabel(type)}（${jobId.slice(0, 8)}）`, "info");
       } catch (err) {
         toastError(err);
       }
@@ -631,24 +642,25 @@ export function GuardProvider({ children }: { children: ReactNode }) {
   const checkUpdates = useCallback(async () => {
     if (updating) return;
     setUpdating(true);
-    pushUpdateLog(tNow("checking"), "progress");
     try {
       const r = await api.checkAndApplyUpdates();
       setLastUpdateCheck(Date.now());
       const msg = r.updated
         ? tNow("updateOk", { ver: r.currentDbVersion })
         : tNow("updateNone", { ver: r.currentDbVersion });
-      pushUpdateLog(`${msg} — ${r.message}`, "ok");
+      const detail = localizeDaemonMessage(r.message, langRef.current);
+      pushUpdateLog(detail || msg, "ok");
       toast("success", msg);
       void refreshStatus();
     } catch (err) {
       const e = toUiError(err);
-      pushUpdateLog(e.message, "error");
-      toastError(err);
+      const localized = localizeDaemonMessage(e.message, langRef.current);
+      pushUpdateLog(localized, "error");
+      toast("error", e.kind === "DaemonUnavailable" ? tNow("statusDisconnected") : localized);
     } finally {
       setUpdating(false);
     }
-  }, [updating, pushUpdateLog, toast, toastError, refreshStatus]);
+  }, [updating, pushUpdateLog, toast, refreshStatus]);
 
   const importOfflineBundle = useCallback(async () => {
     if (importing) return;
@@ -669,12 +681,15 @@ export function GuardProvider({ children }: { children: ReactNode }) {
       const msg = r.updated
         ? tNow("updateOk", { ver: r.currentDbVersion })
         : tNow("updateNone", { ver: r.currentDbVersion });
-      pushUpdateLog(`${msg} — ${r.message}`, "ok");
+      const detail = localizeDaemonMessage(r.message, langRef.current);
+      pushUpdateLog(detail || msg, "ok");
       toast("success", msg);
       void refreshStatus();
     } catch (err) {
-      pushUpdateLog(toUiError(err).message, "error");
-      toastError(err);
+      const e = toUiError(err);
+      const localized = localizeDaemonMessage(e.message, langRef.current);
+      pushUpdateLog(localized, "error");
+      toast("error", e.kind === "DaemonUnavailable" ? tNow("statusDisconnected") : localized);
     } finally {
       setImporting(false);
     }

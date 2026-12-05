@@ -42,13 +42,20 @@ export function formatDuration(ms: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
-export function formatUptime(seconds: number): string {
+export function formatUptime(seconds: number, lang: "zh-TW" | "en" = "zh-TW"): string {
   const d = Math.floor(seconds / 86400);
   const h = Math.floor((seconds % 86400) / 3600);
   const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  if (lang === "zh-TW") {
+    if (d > 0) return `${d} 天 ${h} 小時 ${m} 分`;
+    if (h > 0) return `${h} 小時 ${m} 分`;
+    if (m > 0) return `${m} 分 ${s} 秒`;
+    return `${s} 秒`;
+  }
   if (d > 0) return `${d}d ${h}h ${m}m`;
   if (h > 0) return `${h}h ${m}m`;
-  return `${m}m ${seconds % 60}s`;
+  return `${m}m ${s}s`;
 }
 
 export function formatDate(iso: string | number | Date | null | undefined): string {
@@ -67,16 +74,86 @@ export function formatDateTime(iso: string | number | Date | null | undefined): 
   return `${formatDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-/** db_version follows YYYYMMDDNN (e.g. 2026120401); derive its publish date. */
+/** db_version follows YYYYMMDDNN or YYYYMMDDHHMM (10–14 digits); derive its publish date. */
 export function dbVersionDate(version: number | null | undefined): string | null {
   if (!version) return null;
   const s = String(version);
-  if (!/^\d{10}$/.test(s)) return null;
+  if (!/^\d{10,14}$/.test(s)) return null;
   const y = Number(s.slice(0, 4));
   const m = Number(s.slice(4, 6));
   const d = Number(s.slice(6, 8));
   if (y < 2000 || m < 1 || m > 12 || d < 1 || d > 31) return null;
   return `${s.slice(0, 4)}/${s.slice(4, 6)}/${s.slice(6, 8)}`;
+}
+
+/**
+ * Translates raw English daemon status/update/event messages into natural
+ * Traditional Chinese when `lang === "zh-TW"`, while preserving technical
+ * versions, counts and URLs verbatim.
+ */
+export function localizeDaemonMessage(raw: string, lang: "zh-TW" | "en"): string {
+  if (!raw || lang !== "zh-TW") return raw;
+  const s = raw.trim();
+
+  if (/^checking for signed signature database updates\.{0,3}$/i.test(s)) {
+    return "正在向官方伺服器檢查已簽章的病毒碼更新…";
+  }
+
+  let m = /^updated signature database from v(\d+) to v(\d+)\s*\((\d+)\s+hashes,\s*(\d+)\s+YARA rules\)$/i.exec(s);
+  if (m) {
+    const hashes = Number(m[3]).toLocaleString("en-US");
+    return `病毒碼已更新：v${m[1]} → v${m[2]}（共 ${hashes} 筆惡意特徵、${m[4]} 條偵測規則）`;
+  }
+
+  m = /^updated signature database from v(\d+) to v(\d+)$/i.exec(s);
+  if (m) {
+    return `病毒碼已更新：v${m[1]} → v${m[2]}`;
+  }
+
+  m = /^signature database is already up to date\s*\(v(\d+)\)$/i.exec(s);
+  if (m) {
+    return `目前病毒碼已是最新版本（v${m[1]}）`;
+  }
+
+  if (/^signature database (?:is )?already up to date/i.test(s)) {
+    return "目前病毒碼已是最新版本";
+  }
+
+  if (/^applying offline signature/i.test(s)) {
+    return "正在驗證數位簽章並匯入離線病毒碼更新包…";
+  }
+
+  m = /^applied offline signature.*from v(\d+) to v(\d+)/i.exec(s);
+  if (m) {
+    return `已匯入離線病毒碼更新包：v${m[1]} → v${m[2]}`;
+  }
+
+  if (/^connected$/i.test(s)) return "已連線至背景防護服務";
+  if (/^disconnected$/i.test(s)) return "與背景防護服務的連線已中斷";
+
+  m = /^signature update failed:\s*(.+)$/i.exec(s);
+  if (m) {
+    const detail = m[1]!;
+    if (/offline_mode/i.test(detail)) {
+      return "病毒碼更新失敗：目前已開啟純離線模式，請改用離線更新包。";
+    }
+    if (/HTTP request failed|error sending request|dns error|timed out/i.test(detail)) {
+      return `病毒碼更新失敗：無法連線至更新伺服器，請檢查網路狀態（${detail}）`;
+    }
+    if (/rollback/i.test(detail)) {
+      return "病毒碼更新失敗：偵測到版本降級風險，系統已自動拒絕套用。";
+    }
+    if (/signature verification|ed25519/i.test(detail)) {
+      return "病毒碼更新失敗：Ed25519 數位簽章驗證未通過，已拒絕套用。";
+    }
+    return `病毒碼更新失敗：${detail}`;
+  }
+
+  if (/^s8guard-daemon is already running$/i.test(s)) {
+    return "背景防護服務已在運作中";
+  }
+
+  return s;
 }
 
 export type VerdictClass = "malicious" | "suspicious" | "clean" | "skipped" | "error";

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
-// ☀️ Simple Light persona: grey ripple upper half with four outline entry
-// tiles, a white arched base, the straddling "電腦健檢" hero disc and a large
-// reassuring status line.
+// Unified Simple Light interface: responsive fluid layout that scales smoothly
+// from compact laptops to full-screen maximised displays without ever clipping
+// the footer, containing all protection, privacy, vault, update and advanced
+// telemetry/reporting tools in one cohesive bright design.
 
 import { useState, type ReactNode } from "react";
 import {
-  ArrowLeft,
+  AlertTriangle,
   Archive,
+  ArrowLeft,
+  BarChart3,
+  CheckCircle2,
   CircleHelp,
   Globe,
   LockKeyhole,
-  Moon,
   RefreshCcw,
   ShieldCheck,
   SlidersHorizontal,
@@ -24,11 +27,11 @@ import { AboutPanel, PrivacyPanel, ProtectionPanel, ReportsPanel, UpdatePanel, V
 
 type Panel = "protection" | "privacy" | "vault" | "update" | "reports" | "about";
 
-const UI_VERSION = "0.1.0";
+export const APP_VERSION = "1.2.0";
 
 export function LightShell() {
   const g = useGuard();
-  const { t } = g;
+  const { t, status } = g;
   const [panel, setPanel] = useState<Panel | null>(null);
 
   const titles: Record<Panel, string> = {
@@ -36,22 +39,26 @@ export function LightShell() {
     privacy: t("tilePrivacy"),
     vault: t("tileVault"),
     update: t("tileUpdate"),
-    reports: t("recentReports"),
+    reports: t("tileReports"),
     about: t("aboutTitle"),
   };
 
+  const displayVersion = status?.version ?? APP_VERSION;
+
   return (
-    <div className="flex h-full flex-col bg-white text-slate-800">
-      {/* Title toolbar */}
-      <header className="relative z-20 flex h-14 shrink-0 items-center justify-between bg-guard-mist px-6">
-        <div className="flex items-center gap-2.5">
+    <div className="flex h-screen w-full flex-col overflow-hidden bg-white text-slate-800">
+      {/* Top toolbar */}
+      <header className="relative z-20 flex h-14 shrink-0 items-center justify-between border-b border-slate-200/70 bg-guard-mist px-4 sm:px-6">
+        <button
+          type="button"
+          onClick={() => setPanel(null)}
+          className="flex items-center gap-2.5 rounded-xl px-1 py-1 text-left transition hover:opacity-90"
+        >
           <ShieldLogo size={28} />
           <span className="text-[17px] font-semibold tracking-tight text-slate-800">Studio0808 Guard</span>
-        </div>
+        </button>
+
         <div className="flex items-center gap-1">
-          <IconButton title={t("toDark")} onClick={g.togglePersona}>
-            <Moon size={18} />
-          </IconButton>
           <IconButton title={t("langToggleTitle")} onClick={g.toggleLang}>
             <Globe size={18} />
             <span className="ml-1 text-xs font-semibold">{t("langToggle")}</span>
@@ -62,11 +69,12 @@ export function LightShell() {
         </div>
       </header>
 
-      <main className="relative flex-1 overflow-hidden">
+      {/* Fluid scrollable main workspace — never clips content on compact screens, expands gracefully when maximised */}
+      <main className="relative flex-1 overflow-x-hidden overflow-y-auto">
         {panel ? (
-          <div className="light-ripples absolute inset-0 overflow-auto px-10 py-6">
-            <div className="mx-auto max-w-4xl animate-slide-up rounded-3xl bg-white p-7 shadow-[0_18px_48px_rgba(15,23,42,0.10)]">
-              <div className="mb-5 flex items-center gap-4">
+          <div className="light-ripples min-h-full px-4 py-5 sm:px-8 sm:py-6 lg:px-12">
+            <div className="mx-auto w-full max-w-6xl animate-slide-up rounded-3xl bg-white p-5 shadow-[0_18px_48px_rgba(15,23,42,0.09)] sm:p-7">
+              <div className="mb-5 flex flex-wrap items-center gap-3 sm:gap-4">
                 <button
                   type="button"
                   onClick={() => setPanel(null)}
@@ -95,10 +103,13 @@ export function LightShell() {
         )}
       </main>
 
-      {/* Minimal footer */}
-      <footer className="flex h-10 shrink-0 items-center justify-between border-t border-slate-100 bg-white px-6 text-xs text-slate-400">
-        <span>🛡️ {t("footerLeft")}</span>
-        <span>{t("footerRight", { ver: UI_VERSION })}</span>
+      {/* Always-visible minimal footer */}
+      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-slate-100 bg-white px-4 py-2.5 text-xs text-slate-500 sm:px-6">
+        <span className="inline-flex items-center gap-1.5">
+          <ShieldCheck size={14} className="shrink-0 text-guard-green" />
+          <span>{t("footerLeft")}</span>
+        </span>
+        <span className="font-mono text-slate-400">{t("footerRight", { ver: displayVersion })}</span>
       </footer>
     </div>
   );
@@ -121,47 +132,59 @@ function HomeView({ onOpen }: { onOpen: (p: Panel) => void }) {
     headline = <span className="text-slate-700">{t("statusScanning")}</span>;
   } else if (threatCount > 0) {
     headline = (
-      <span className="text-rose-600">⚠ {t("statusThreats", { n: threatCount })}</span>
+      <span className="inline-flex items-center gap-2 text-rose-600">
+        <AlertTriangle size={28} />
+        <span>{t("statusThreats", { n: threatCount })}</span>
+      </span>
     );
   } else {
     headline = (
-      <span className="text-guard-green">✓ {offline ? t("statusProtectedOffline") : t("statusProtected")}</span>
+      <span className="inline-flex items-center gap-2 text-guard-green">
+        <CheckCircle2 size={28} />
+        <span>{offline ? t("statusProtectedOffline") : t("statusProtected")}</span>
+      </span>
     );
   }
 
   const tiles: Array<{ id: Panel; label: string; icon: ReactNode; badge?: string | number }> = [
-    { id: "protection", label: t("tileProtection"), icon: <SlidersHorizontal size={34} strokeWidth={1.4} /> },
+    { id: "protection", label: t("tileProtection"), icon: <SlidersHorizontal size={32} strokeWidth={1.5} /> },
     {
       id: "privacy",
       label: t("tilePrivacy"),
-      icon: <LockKeyhole size={34} strokeWidth={1.4} />,
+      icon: <LockKeyhole size={32} strokeWidth={1.5} />,
       badge: offline ? t("offlineBadge") : undefined,
     },
     {
       id: "vault",
       label: t("tileVault"),
-      icon: <Archive size={34} strokeWidth={1.4} />,
+      icon: <Archive size={32} strokeWidth={1.5} />,
       badge: quarantine.length > 0 ? quarantine.length : undefined,
     },
-    { id: "update", label: t("tileUpdate"), icon: <RefreshCcw size={34} strokeWidth={1.4} /> },
+    { id: "update", label: t("tileUpdate"), icon: <RefreshCcw size={32} strokeWidth={1.5} /> },
+    {
+      id: "reports",
+      label: t("tileReports"),
+      icon: <BarChart3 size={32} strokeWidth={1.5} />,
+      badge: threatCount > 0 ? threatCount : undefined,
+    },
   ];
 
   return (
-    <div className="absolute inset-0 flex flex-col">
-      {/* Upper half: silver-grey gradient with concentric ripples + 4 tiles */}
-      <div className="light-ripples relative flex min-h-[46%] shrink-0 flex-col items-center">
+    <div className="flex min-h-full flex-col">
+      {/* Upper silver-mist half with concentric ripples + 5 unified feature tiles */}
+      <div className="light-ripples relative flex flex-1 flex-col items-center justify-center px-4 pt-5 pb-32 sm:px-8 sm:pt-8 sm:pb-36">
         {!connected && (
-          <div className="relative z-30 w-full max-w-5xl px-8 pt-3">
+          <div className="relative z-30 mb-4 w-full max-w-5xl">
             <DaemonBanner compact />
           </div>
         )}
-        <nav className="mt-auto mb-[118px] grid w-full max-w-4xl grid-cols-4 px-8 pt-4">
+        <nav className="grid w-full max-w-5xl grid-cols-3 gap-2 sm:grid-cols-5 sm:gap-4">
           {tiles.map((tile) => (
             <button
               key={tile.id}
               type="button"
               onClick={() => onOpen(tile.id)}
-              className="group relative mx-auto flex w-40 flex-col items-center gap-2.5 rounded-2xl py-3 text-slate-600 transition hover:text-guard-green"
+              className="group relative mx-auto flex w-full max-w-[164px] flex-col items-center gap-2.5 rounded-2xl px-2 py-3 text-slate-600 transition hover:bg-white/60 hover:text-guard-green"
             >
               <span className="relative transition group-hover:-translate-y-0.5">
                 {tile.icon}
@@ -171,33 +194,33 @@ function HomeView({ onOpen }: { onOpen: (p: Panel) => void }) {
                   </span>
                 )}
               </span>
-              <span className="text-[15px] font-medium">{tile.label}</span>
+              <span className="text-sm font-medium sm:text-[15px]">{tile.label}</span>
             </button>
           ))}
         </nav>
       </div>
 
-      {/* White arched base */}
-      <div className="relative min-h-[300px] flex-1">
+      {/* Lower white arched base — normal document flow below the disc so text NEVER clips into the footer */}
+      <div className="relative flex flex-1 flex-col items-center bg-white px-4 pt-32 pb-8 sm:pt-36">
         <div
           aria-hidden="true"
-          className="absolute -top-[64px] left-[-15%] h-[200px] w-[130%] rounded-[50%] bg-white shadow-[0_-10px_30px_rgba(15,23,42,0.05)]"
+          className="pointer-events-none absolute -top-14 left-[-15%] h-32 w-[130%] rounded-[50%] bg-white shadow-[0_-10px_30px_rgba(15,23,42,0.05)]"
         />
-        <div className="absolute inset-x-0 top-[36px] bottom-0 bg-white" />
 
         {/* Hero disc straddling the grey/white boundary */}
-        <div className="absolute left-1/2 z-20 -translate-x-1/2" style={{ top: "-118px" }}>
+        <div className="absolute -top-[116px] left-1/2 z-20 -translate-x-1/2">
           <HeroScan onOpenSettings={() => onOpen("protection")} onOpenReports={() => onOpen("reports")} />
         </div>
 
-        {/* Status */}
-        <div className="absolute inset-x-0 z-10 flex flex-col items-center text-center" style={{ top: "142px" }}>
-          <div className="text-[30px] font-semibold tracking-wide">{headline}</div>
-          <div className="mt-2 text-sm text-slate-400">
+        {/* Status area in normal flow */}
+        <div className="relative z-10 flex w-full max-w-2xl flex-col items-center text-center">
+          <div className="text-2xl font-semibold tracking-wide sm:text-[30px]">{headline}</div>
+          <div className="mt-2 text-sm text-slate-500">
             {t("statusSubtitle", { ver: ver ?? "—", date })}
           </div>
+
           {connected && !scanning && threatCount > 0 && (
-            <div className="mt-4 flex gap-3">
+            <div className="mt-4 flex flex-wrap justify-center gap-3">
               <button
                 type="button"
                 onClick={() => void g.quarantineAllPending()}
@@ -215,8 +238,12 @@ function HomeView({ onOpen }: { onOpen: (p: Panel) => void }) {
               </button>
             </div>
           )}
+
           {scanning && activeJob && (
-            <div className="mt-3 max-w-[640px] truncate px-6 font-mono text-xs text-slate-400" title={safeDisplay(activeJob.currentPath)}>
+            <div
+              className="mt-3 max-w-full truncate px-4 font-mono text-xs text-slate-500"
+              title={safeDisplay(activeJob.currentPath)}
+            >
               {g.scanTypeLabel(activeJob.scanType)} · {safeDisplay(activeJob.currentPath)}
             </div>
           )}
