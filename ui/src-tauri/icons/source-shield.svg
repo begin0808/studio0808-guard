@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- SPDX-License-Identifier: MPL-2.0 — Studio0808 Guard original shield mark ("ring-over-check" 0808 motif) -->
+  <defs>
+    <linearGradient id="s8g" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#22C55E"/>
+      <stop offset="1" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <path d="M512 64 L860 190 C878 197 890 213 890 232 L890 468 C890 696 734 872 526 958 C517 962 507 962 498 958 C290 872 134 696 134 468 L134 232 C134 213 146 197 164 190 Z" fill="url(#s8g)"/>
+  <path d="M512 144 L810 252 L810 468 C810 654 688 798 512 876 Z" fill="#FFFFFF" fill-opacity="0.13"/>
+  <circle cx="512" cy="374" r="96" fill="none" stroke="#FFFFFF" stroke-width="46"/>
+  <path d="M366 590 L468 692 L668 492" fill="none" stroke="#FFFFFF" stroke-width="66" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

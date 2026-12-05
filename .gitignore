@@ -1,0 +1,40 @@
+# Rust / Cargo
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+
+# Node / Tauri / Cloudflare Worker
+node_modules/
+**/node_modules/
+ui/dist/
+ui/.vite/
+# FC-12: Tauri externalBin sidecars staged by scripts/prepare_tauri_sidecars.ps1
+ui/src-tauri/binaries/
+cloud-worker/.wrangler/
+
+# Studio0808 Guard runtime artifacts & databases
+*.s8db
+*.s8sig
+*.s8q
+*.db-shm
+*.db-wal
+
+# Ed25519 signing material: private keys must NEVER be committed (FC-06 / FC-12)
+*.sec
+
+# Environment & logs
+.env
+.env.*
+*.log
+*.tmp
+tmp/
+
+# FC-12 signature factory working output (bundles are published as release assets)
+dist/
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

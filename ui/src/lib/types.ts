@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MPL-2.0
+// TypeScript mirrors of the serde JSON wire format of `s8guard-types`
+// (externally tagged enums: unit variants are strings, data variants are
+// single-key objects). Kept in sync with crates/s8guard-types/src/*.rs.
+
+export type ScanType = "Quick" | "Full" | "Custom";
+export type ThreatSeverity = "Low" | "Medium" | "High" | "Critical";
+
+export type DetectionSource =
+  | "HashExact"
+  | { YaraRule: { rule_name: string } }
+  | { Heuristic: { score: number; reasons: string[] } }
+  | "CloudReputation"
+  | "CanaryRansomwareTrap"
+  | "BehavioralEtw";
+
+export type ScanVerdict =
+  | "Clean"
+  | { WhitelistedTrustedSigner: { signer: string } }
+  | "WhitelistedCloudKillSwitch"
+  | { Malicious: { threat_name: string; severity: ThreatSeverity; source: DetectionSource } }
+  | { Suspicious: { threat_name: string; score: number; reasons: string[] } }
+  | { SkippedTooLarge: { size_bytes: number } }
+  | "SkippedLocked"
+  | "SkippedReparsePoint"
+  | { Error: { message: string } };
+
+export interface FileScanReport {
+  path: string;
+  size_bytes: number;
+  sha256: string | null;
+  duration_ms: number;
+  verdict: ScanVerdict;
+}
+
+export interface ScanSummary {
+  job_id: string;
+  scan_type: ScanType;
+  scanned_files: number;
+  threats_found: number;
+  suspicious_found: number;
+  skipped_files: number;
+  errors: number;
+  duration_ms: number;
+  cancelled: boolean;
+  completed_at: string;
+}
+
+export interface QuarantineEntry {
+  id: string;
+  original_path: string;
+  sha256: string;
+  threat_name: string;
+  quarantined_at: string;
+  original_size_bytes: number;
+}
+
+export interface DaemonStatus {
+  version: string;
+  db_version: number;
+  offline_mode: boolean;
+  active_scan_jobs: number;
+  realtime_shield_active: boolean;
+  canary_shield_active: boolean;
+  uptime_seconds: number;
+}
+
+export interface AppConfig {
+  offline_mode: boolean;
+  max_file_size_mb: number;
+  max_archive_depth: number;
+  max_archive_extract_mb: number;
+  heuristic_sensitivity: number;
+  auto_quarantine_critical: boolean;
+  realtime_hot_folders_enabled: boolean;
+  canary_shield_enabled: boolean;
+  cloud_endpoint_url: string;
+  update_manifest_url: string;
+}
+
+/** Hard bounds mirrored from s8guard-types/src/config.rs. */
+export const CONFIG_LIMITS = {
+  maxFileSizeMb: 4096,
+  maxArchiveDepth: 5,
+  maxArchiveExtractMb: 512,
+} as const;
+
+export type IpcEvent =
+  | {
+      ScanProgress: {
+        job_id: string;
+        scanned_files: number;
+        threats_found: number;
+        current_path: string;
+      };
+    }
+  | { ThreatDetected: { job_id: string | null; report: FileScanReport } }
+  | { ScanCompleted: { summary: ScanSummary } }
+  | { ShieldAlert: { shield_type: string; path: string; pid: number | null; action_taken: string } }
+  | {
+      UpdateStatus: {
+        in_progress: boolean;
+        current_db_version: number;
+        latest_db_version: number | null;
+        message: string;
+      };
+    };
+
+export interface ConnectionState {
+  connected: boolean;
+  endpoint: string;
+}
+
+export interface UpdateOutcome {
+  updated: boolean;
+  currentDbVersion: number;
+  message: string;
+}
+
+export interface LaunchInfo {
+  executable: string | null;
+  searched: string[];
+  logFile: string | null;
+}
+
+export interface LaunchOutcome {
+  pid: number;
+  executable: string;
+  logFile: string | null;
+}
+
+export type UiErrorKind = "DaemonUnavailable" | "Daemon" | "Protocol" | "InvalidInput" | "Launch";
+
+export interface UiError {
+  kind: UiErrorKind;
+  message: string;
+}

@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/s8guard-types",
+    "crates/s8guard-pal",
+    "crates/s8guard-pal-win",
+    "crates/s8guard-core",
+    "crates/s8guard-updater",
+    "crates/s8guard-cloud",
+    "crates/s8guard-daemon",
+    "crates/s8guard-cli",
+]
+# FC-08: the Tauri v2 desktop bridge is a standalone Cargo workspace so the heavy
+# WebView2/Tauri dependency tree never slows down core `cargo test --workspace`.
+exclude = ["ui/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+authors = ["Studio0808 Contributors"]
+
+[workspace.dependencies]
+s8guard-types = { path = "crates/s8guard-types" }
+s8guard-pal = { path = "crates/s8guard-pal" }
+s8guard-pal-win = { path = "crates/s8guard-pal-win" }
+s8guard-core = { path = "crates/s8guard-core" }
+s8guard-updater = { path = "crates/s8guard-updater" }
+s8guard-cloud = { path = "crates/s8guard-cloud" }
+
+chacha20poly1305 = { version = "0.10", features = ["std", "getrandom"] }
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
+goblin = { version = "0.9", default-features = false, features = ["pe32", "pe64", "std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+semver = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tar = "0.4"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+walkdir = "2"
+windows-service = "0.8"
+yara-x = "1"
+zeroize = "1"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64"] }
+zstd = "0.13"
+
+# Windows platform bindings (FC-02). `windows-sys` 0.61 links through
+# `windows-link` raw-dylib imports, so it builds on both the
+# x86_64-pc-windows-gnu and x86_64-pc-windows-msvc toolchains without
+# requiring vendor import libraries.
+windows-sys = "0.61"
+windows-link = "0.2"

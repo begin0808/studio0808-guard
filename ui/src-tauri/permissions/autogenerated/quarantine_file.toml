@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-quarantine-file"
+description = "Enables the quarantine_file command without any pre-configured scope."
+commands.allow = ["quarantine_file"]
+
+[[permission]]
+identifier = "deny-quarantine-file"
+description = "Denies the quarantine_file command without any pre-configured scope."
+commands.deny = ["quarantine_file"]

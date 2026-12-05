@@ -1,0 +1,178 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Studio0808 Guard — CI security gate (FC-12).
+# Every push / pull request: rustfmt, Clippy (-D warnings), workspace tests,
+# Tauri bridge check on a clean clone, ui/ + cloud-worker/ check & build,
+# and dependency vulnerability audits (cargo audit, npm audit).
+#
+# Supply-chain hardening:
+# - Top-level `permissions: contents: read`; no job is granted more.
+# - Only first-party `actions/*` actions, pinned to a major version (Dependabot
+#   keeps them current — see .github/dependabot.yml). Toolchains come from the
+#   runner's preinstalled rustup / Node, not third-party setup actions.
+# - `persist-credentials: false`: the checkout token is not left in .git/config.
+# - No `${{ github.event.* }}` value is ever interpolated into a `run:` script.
+
+name: CI Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-security-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  rust:
+    name: Rust workspace (fmt · clippy · test)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (rustup)
+        run: |
+          rustup toolchain install stable --profile minimal -c rustfmt -c clippy
+          rustup default stable
+          rustc -vV
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-workspace-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-workspace-
+
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests (incl. FC-12 offline signature-factory chain and rules/core gate)
+        run: cargo test --workspace --locked
+
+      - name: PowerShell scripts parse cleanly
+        run: |
+          $failed = $false
+          foreach ($script in Get-ChildItem scripts -Filter *.ps1) {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors) { $failed = $true; $errors | ForEach-Object { Write-Host "::error file=scripts/$($script.Name)::$($_.Message)" } }
+          }
+          if ($failed) { exit 1 }
+
+  tauri:
+    name: Tauri bridge (clean-clone cargo check · clippy)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (rustup)
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy
+          rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ui/src-tauri/target
+          key: ${{ runner.os }}-cargo-tauri-${{ hashFiles('ui/src-tauri/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-tauri-
+
+      # No daemon / sidecar has been built in this job: proves `externalBin` stays
+      # out of the base tauri.conf.json (it lives in tauri.bundle.conf.json).
+      - name: cargo check (no sidecars staged)
+        run: cargo check --manifest-path ui/src-tauri/Cargo.toml --locked
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --manifest-path ui/src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
+  ui:
+    name: UI (type-check · XSS audit · build · npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm run build
+      - name: npm audit (production dependencies)
+        run: npm audit --omit=dev --audit-level=high
+
+  cloud-worker:
+    name: Cloud worker (type-check · tests · npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: cloud-worker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: cloud-worker/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - name: npm audit (all dependencies)
+        run: npm audit --audit-level=high
+
+  audit:
+    name: cargo audit (RustSec advisories)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: ${{ runner.os }}-cargo-audit-v1
+      - name: Install cargo-audit
+        run: |
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install cargo-audit --locked
+          fi
+      - name: Audit workspace lockfile
+        run: cargo audit --file Cargo.lock
+      - name: Audit Tauri bridge lockfile
+        run: cargo audit --file ui/src-tauri/Cargo.lock

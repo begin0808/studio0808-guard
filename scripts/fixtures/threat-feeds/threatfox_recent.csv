@@ -1,0 +1,15 @@
+################################################################
+# SPDX-License-Identifier: MPL-2.0
+# Studio0808 Guard FC-12 OFFLINE FIXTURE (synthetic, NOT real intelligence)
+# Mimics the abuse.ch ThreatFox CSV export (threatfox.abuse.ch/export/csv/sha256/recent/).
+# Injected traps: 0-byte digest (uppercase), allowlisted single-LF digest,
+# benign-corpus digest, low-confidence IOC and a non-hash (domain) IOC.
+################################################################
+# "first_seen_utc","ioc_id","ioc_value","ioc_type","threat_type","fk_malware","malware_alias","malware_printable","last_seen_utc","confidence_level","reference","tags","anonymous","reporter"
+"2026-12-05 01:00:00", "1001", "e90735dd75c1c63862b129e534d9ca84dcef3d08ca6c88bb775172fe7aeb1a18", "sha256_hash", "payload", "win.remcos", "", "Remcos", "", "100", "", "fixture", "0", "s8guard-fixture"
+"2026-12-05 01:00:01", "1002", "04a39c71a74ae8475999d582df753372e0bbcadd1b9a4e5d4e774282785d7480", "sha256_hash", "payload", "win.formbook", "", "Formbook", "", "90", "", "fixture", "0", "s8guard-fixture"
+"2026-12-05 01:00:02", "1003", "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855", "sha256_hash", "payload", "unknown", "", "Poisoned EmptyFile", "", "100", "", "fixture", "0", "s8guard-fixture"
+"2026-12-05 01:00:03", "1004", "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b", "sha256_hash", "payload", "unknown", "", "Poisoned SingleLF", "", "100", "", "fixture", "0", "s8guard-fixture"
+"2026-12-05 01:00:04", "1005", "3251f6311da5ffd90ded4d2321c1ec86d508a19a1d97c8eb0c0d8a854d261dc0", "sha256_hash", "payload", "unknown", "", "Simulated False Positive", "", "100", "", "fixture", "0", "s8guard-fixture"
+"2026-12-05 01:00:05", "1006", "11fedd3009ec1709a828d743fca9ee2eb526c06e75cc6745ec6ff8c49d663021", "sha256_hash", "payload", "win.x", "", "LowConfidence", "", "25", "", "fixture", "0", "s8guard-fixture"
+"2026-12-05 01:00:06", "1007", "c2.fixture.invalid", "domain", "botnet_cc", "win.x", "", "SomeC2", "", "100", "", "fixture", "0", "s8guard-fixture"

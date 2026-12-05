@@ -1,0 +1,23 @@
+[package]
+name = "s8guard-cloud"
+description = "Privacy-preserving SHA-256 cloud reputation client for Studio0808 Guard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+reqwest = { workspace = true }
+s8guard-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[features]
+# Exposes `s8guard_cloud::testing::MockHttpServer` for hermetic loopback tests in
+# downstream crates (dev-dependencies only; never enabled in production builds).
+test-util = []
+
+[dev-dependencies]
+s8guard-cloud = { path = ".", features = ["test-util"] }

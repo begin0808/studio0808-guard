@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Connection supervisor between the Tauri frontend and `s8guard-daemon`.
+//!
+//! - Keeps one long-lived "main" IPC connection whose push events
+//!   (`ScanProgress`, `ThreatDetected`, `ScanCompleted`, `UpdateStatus`,
+//!   `ShieldAlert`) are forwarded verbatim to the webview as
+//!   [`EVENT_DAEMON`].
+//! - Long-running RPCs (online/offline signature updates) run on a dedicated
+//!   short-lived connection so they never stall status polling or event
+//!   delivery on the main connection (the daemon serves one request at a time
+//!   per connection).
+//! - A background supervisor re-probes the pipe every few seconds and emits
+//!   [`EVENT_CONNECTION`] whenever reachability changes.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use s8guard_types::{IpcRequest, IpcResponse};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{broadcast, Mutex};
+
+use crate::error::{UiError, UiResult};
+use crate::ipc_client::IpcClient;
+
+/// Frontend event carrying a raw `s8guard_types::IpcEvent`.
+pub const EVENT_DAEMON: &str = "s8guard://daemon-event";
+/// Frontend event carrying a [`ConnectionState`].
+pub const EVENT_CONNECTION: &str = "s8guard://connection";
+
+/// Timeout for the quick background reachability probe.
+const PROBE_CONNECT_TIMEOUT: Duration = Duration::from_millis(400);
+/// Interval between supervisor reachability probes while disconnected.
+const SUPERVISOR_INTERVAL: Duration = Duration::from_secs(2);
+/// Default timeout for ordinary RPCs.
+pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+/// Timeout for signature updates (download + Ed25519 verify + YARA-X compile).
+pub const UPDATE_RPC_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionState {
+    pub connected: bool,
+    pub endpoint: String,
+}
+
+struct Inner {
+    endpoint: String,
+    main: Mutex<Option<IpcClient>>,
+    generation: AtomicU64,
+    connected: AtomicBool,
+}
+
+/// Cloneable handle managed as Tauri state.
+#[derive(Clone)]
+pub struct Bridge {
+    inner: Arc<Inner>,
+}
+
+impl Bridge {
+    #[must_use]
+    pub fn new(endpoint: impl Into<String>) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                endpoint: endpoint.into(),
+                main: Mutex::new(None),
+                generation: AtomicU64::new(0),
+                connected: AtomicBool::new(false),
+            }),
+        }
+    }
+
+    #[must_use]
+    pub fn endpoint(&self) -> &str {
+        &self.inner.endpoint
+    }
+
+    #[must_use]
+    pub fn connection_state(&self) -> ConnectionState {
+        ConnectionState {
+            connected: self.inner.connected.load(Ordering::Acquire),
+            endpoint: self.inner.endpoint.clone(),
+        }
+    }
+
+    fn set_connected(&self, app: &AppHandle, connected: bool) {
+        let previous = self.inner.connected.swap(connected, Ordering::AcqRel);
+        if previous != connected {
+            let _ = app.emit(EVENT_CONNECTION, self.connection_state());
+        }
+    }
+
+    /// Returns the live main client, connecting (and wiring event forwarding)
+    /// on demand.
+    pub async fn main_client(&self, app: &AppHandle, timeout: Duration) -> UiResult<IpcClient> {
+        let mut guard = self.inner.main.lock().await;
+        if let Some(client) = guard.as_ref() {
+            if !client.is_closed() {
+                return Ok(client.clone());
+            }
+        }
+        *guard = None;
+
+        let client = match IpcClient::connect(&self.inner.endpoint, timeout).await {
+            Ok(c) => c,
+            Err(err) => {
+                drop(guard);
+                self.set_connected(app, false);
+                return Err(UiError::DaemonUnavailable(err.to_string()));
+            }
+        };
+
+        let generation = self.inner.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        self.spawn_event_forwarder(app.clone(), &client, generation);
+        *guard = Some(client.clone());
+        drop(guard);
+        self.set_connected(app, true);
+        Ok(client)
+    }
+
+    fn spawn_event_forwarder(&self, app: AppHandle, client: &IpcClient, generation: u64) {
+        let mut events = client.subscribe_events();
+        let mut closed = client.closed_watch();
+        let bridge = self.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::select! {
+                    ev = events.recv() => match ev {
+                        Ok(ev) => {
+                            let _ = app.emit(EVENT_DAEMON, &ev);
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    },
+                    changed = closed.changed() => {
+                        if changed.is_err() || *closed.borrow() {
+                            break;
+                        }
+                    }
+                }
+            }
+            bridge.on_connection_lost(&app, generation).await;
+        });
+    }
+
+    async fn on_connection_lost(&self, app: &AppHandle, generation: u64) {
+        let mut guard = self.inner.main.lock().await;
+        if self.inner.generation.load(Ordering::Acquire) == generation {
+            *guard = None;
+            drop(guard);
+            self.set_connected(app, false);
+        }
+    }
+
+    /// Sends `req` on the main connection.
+    pub async fn request(&self, app: &AppHandle, req: IpcRequest) -> UiResult<IpcResponse> {
+        let client = self.main_client(app, PROBE_CONNECT_TIMEOUT).await?;
+        match client.request(&req, DEFAULT_RPC_TIMEOUT).await {
+            Ok(IpcResponse::Error { message }) => Err(UiError::Daemon(message)),
+            Ok(resp) => Ok(resp),
+            Err(err) => {
+                if client.is_closed() {
+                    self.set_connected(app, false);
+                    Err(UiError::DaemonUnavailable(err.to_string()))
+                } else {
+                    Err(UiError::Protocol(err.to_string()))
+                }
+            }
+        }
+    }
+
+    /// Sends a long-running `req` on a dedicated, short-lived connection.
+    pub async fn isolated_request(
+        &self,
+        app: &AppHandle,
+        req: IpcRequest,
+        timeout: Duration,
+    ) -> UiResult<IpcResponse> {
+        // Make sure the main connection (and its event forwarding) is alive so
+        // the UI still receives `UpdateStatus` push events for this operation.
+        let _main = self.main_client(app, PROBE_CONNECT_TIMEOUT).await?;
+        let client = IpcClient::connect(&self.inner.endpoint, PROBE_CONNECT_TIMEOUT)
+            .await
+            .map_err(|err| UiError::DaemonUnavailable(err.to_string()))?;
+        match client.request(&req, timeout).await {
+            Ok(IpcResponse::Error { message }) => Err(UiError::Daemon(message)),
+            Ok(resp) => Ok(resp),
+            Err(err) => Err(UiError::Protocol(err.to_string())),
+        }
+    }
+
+    /// Polls until the daemon becomes reachable or `deadline` elapses.
+    pub async fn wait_until_reachable(&self, app: &AppHandle, deadline: Duration) -> bool {
+        let start = tokio::time::Instant::now();
+        while start.elapsed() < deadline {
+            if self.main_client(app, PROBE_CONNECT_TIMEOUT).await.is_ok() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        false
+    }
+
+    /// Spawns the background reachability supervisor.
+    pub fn spawn_supervisor(&self, app: AppHandle) {
+        let bridge = self.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                if !bridge.inner.connected.load(Ordering::Acquire) {
+                    let _ = bridge.main_client(&app, PROBE_CONNECT_TIMEOUT).await;
+                }
+                tokio::time::sleep(SUPERVISOR_INTERVAL).await;
+            }
+        });
+    }
+}

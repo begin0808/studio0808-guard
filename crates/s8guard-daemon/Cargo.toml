@@ -1,0 +1,33 @@
+[package]
+name = "s8guard-daemon"
+description = "Background security daemon service for Studio0808 Guard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+clap = { workspace = true }
+s8guard-cloud = { workspace = true }
+s8guard-core = { workspace = true }
+s8guard-pal = { workspace = true }
+s8guard-types = { workspace = true }
+s8guard-updater = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true }
+zip = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+s8guard-pal-win = { workspace = true, features = ["tokio-pipe", "win-service"] }
+
+[dev-dependencies]
+s8guard-cloud = { workspace = true, features = ["test-util"] }
+serde_json = { workspace = true }
+ed25519-dalek = { workspace = true }
+rand_core = { workspace = true }
+tempfile = { workspace = true }

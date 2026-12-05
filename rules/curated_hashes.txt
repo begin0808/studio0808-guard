@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Studio0808 Guard — project-curated malicious SHA-256 list (FC-12)
+# ==================================================================
+#
+# Passed to `s8guard-cli sig aggregate --hash-list` with the highest precedence
+# over the abuse.ch feeds. Only add digests that a maintainer has verified
+# against at least two independent sources, with the family name and source in
+# the pull request description.
+#
+# Format: sha256_hex|threat_name|severity   (severity: low|medium|high|critical)
+# The 0-byte empty-file digest is rejected by the aggregator and by `sig pack`.

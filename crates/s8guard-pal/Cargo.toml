@@ -1,0 +1,13 @@
+[package]
+name = "s8guard-pal"
+description = "Cross-platform security abstraction layer traits and test fallback for Studio0808 Guard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+s8guard-types = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

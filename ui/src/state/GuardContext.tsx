@@ -1,0 +1,782 @@
+// SPDX-License-Identifier: MPL-2.0
+// Single shared store for both UI personas. Scan jobs, threats, config and the
+// daemon connection live here — above the persona shells — so switching
+// between Simple Light and Cyber Dark never interrupts or loses a running scan.
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { api, isTauri, onConnection, onDaemonEvent, onTrayAction, toUiError } from "../lib/ipc";
+import { translate, type DictKey, type Lang } from "../lib/i18n";
+import { fileName, safeDisplay, threatName, verdictClass } from "../lib/format";
+import type {
+  AppConfig,
+  DaemonStatus,
+  FileScanReport,
+  IpcEvent,
+  LaunchInfo,
+  QuarantineEntry,
+  ScanSummary,
+  ScanType,
+  UiError,
+} from "../lib/types";
+import { KEYS, isArray, isNumber, loadJson, loadString, save } from "./storage";
+
+export type Persona = "light" | "dark";
+export type ThreatStatus = "pending" | "quarantined" | "ignored" | "auto";
+export type ToastTone = "success" | "error" | "info" | "warn";
+
+export interface ScanJob {
+  jobId: string;
+  scanType: ScanType;
+  startedAt: number;
+  scannedFiles: number;
+  threatsFound: number;
+  currentPath: string;
+  lastEventAt: number;
+  cancelling: boolean;
+  /** files/s samples, one per second (most recent last, max 60). */
+  rateHistory: number[];
+  lastSampleFiles: number;
+}
+
+export interface ThreatItem {
+  key: string;
+  jobId: string | null;
+  report: FileScanReport;
+  detectedAt: number;
+  status: ThreatStatus;
+  busy?: boolean;
+}
+
+export interface UpdateLogEntry {
+  at: number;
+  message: string;
+  tone: "ok" | "error" | "progress" | "info";
+}
+
+export interface EventLogEntry {
+  id: number;
+  at: number;
+  kind: string;
+  text: string;
+  tone: "ok" | "warn" | "danger" | "info";
+}
+
+export interface Toast {
+  id: number;
+  tone: ToastTone;
+  text: string;
+}
+
+interface GuardState {
+  persona: Persona;
+  lang: Lang;
+  tauri: boolean;
+  connected: boolean;
+  endpoint: string;
+  status: DaemonStatus | null;
+  config: AppConfig | null;
+  quarantine: QuarantineEntry[];
+  jobs: ScanJob[];
+  threats: ThreatItem[];
+  history: ScanSummary[];
+  updateLog: UpdateLogEntry[];
+  eventLog: EventLogEntry[];
+  lastUpdateCheck: number | null;
+  updating: boolean;
+  importing: boolean;
+  launching: boolean;
+  launchInfo: LaunchInfo | null;
+  toasts: Toast[];
+}
+
+interface GuardActions {
+  t: (key: DictKey, vars?: Record<string, string | number>) => string;
+  setPersona: (p: Persona) => void;
+  togglePersona: () => void;
+  toggleLang: () => void;
+  startScan: (type: ScanType, paths?: string[]) => Promise<void>;
+  pickCustomScan: (mode: "folders" | "files") => Promise<void>;
+  cancelScan: (jobId: string) => Promise<void>;
+  refreshAll: () => Promise<void>;
+  refreshQuarantine: () => Promise<void>;
+  saveConfig: (cfg: AppConfig) => Promise<boolean>;
+  patchConfig: (patch: Partial<AppConfig>) => Promise<boolean>;
+  quarantineThreat: (key: string) => Promise<void>;
+  quarantineAllPending: () => Promise<void>;
+  ignoreThreat: (key: string) => void;
+  clearResolvedThreats: () => void;
+  restoreEntry: (id: string) => Promise<boolean>;
+  deleteEntry: (id: string) => Promise<boolean>;
+  checkUpdates: () => Promise<void>;
+  importOfflineBundle: () => Promise<void>;
+  launchDaemon: () => Promise<void>;
+  toast: (tone: ToastTone, text: string) => void;
+  dismissToast: (id: number) => void;
+  copyText: (text: string) => Promise<boolean>;
+}
+
+export type Guard = GuardState & GuardActions & {
+  activeJob: ScanJob | null;
+  pendingThreats: ThreatItem[];
+  scanTypeLabel: (t: ScanType) => string;
+};
+
+const GuardCtx = createContext<Guard | null>(null);
+
+const MAX_HISTORY = 20;
+const MAX_THREATS = 200;
+const MAX_UPDATE_LOG = 30;
+const MAX_EVENT_LOG = 200;
+const STATUS_POLL_MS = 3000;
+
+function isSummary(v: unknown): v is ScanSummary {
+  return !!v && typeof v === "object" && "job_id" in v && "scanned_files" in v;
+}
+function isThreat(v: unknown): v is ThreatItem {
+  return (
+    !!v &&
+    typeof v === "object" &&
+    "key" in v &&
+    "report" in v &&
+    "status" in v &&
+    typeof (v as ThreatItem).report?.path === "string"
+  );
+}
+function isLogEntry(v: unknown): v is UpdateLogEntry {
+  return !!v && typeof v === "object" && "at" in v && "message" in v;
+}
+
+function threatKey(jobId: string | null, r: FileScanReport): string {
+  return `${jobId ?? "-"}|${r.sha256 ?? "-"}|${r.path}`;
+}
+
+export function GuardProvider({ children }: { children: ReactNode }) {
+  const tauri = isTauri();
+  const [persona, setPersonaState] = useState<Persona>(() =>
+    loadString(KEYS.persona, ["light", "dark"] as const, "light"),
+  );
+  const [lang, setLang] = useState<Lang>(() => loadString(KEYS.lang, ["zh-TW", "en"] as const, "zh-TW"));
+  const [connected, setConnected] = useState(false);
+  const [endpoint, setEndpoint] = useState("");
+  const [status, setStatus] = useState<DaemonStatus | null>(null);
+  const [config, setConfig] = useState<AppConfig | null>(null);
+  const [quarantine, setQuarantine] = useState<QuarantineEntry[]>([]);
+  const [jobs, setJobs] = useState<ScanJob[]>([]);
+  const [threats, setThreats] = useState<ThreatItem[]>(() =>
+    loadJson(KEYS.threats, (v): v is ThreatItem[] => isArray(v) && v.every(isThreat), [] as ThreatItem[]).map(
+      (th) => ({ ...th, busy: false }),
+    ),
+  );
+  const [history, setHistory] = useState<ScanSummary[]>(() =>
+    loadJson(KEYS.history, (v): v is ScanSummary[] => isArray(v) && v.every(isSummary), [] as ScanSummary[]),
+  );
+  const [updateLog, setUpdateLog] = useState<UpdateLogEntry[]>(() =>
+    loadJson(KEYS.updateLog, (v): v is UpdateLogEntry[] => isArray(v) && v.every(isLogEntry), [] as UpdateLogEntry[]),
+  );
+  const [lastUpdateCheck, setLastUpdateCheck] = useState<number | null>(() =>
+    loadJson(KEYS.lastCheck, isNumber, 0) || null,
+  );
+  const [eventLog, setEventLog] = useState<EventLogEntry[]>([]);
+  const [updating, setUpdating] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const [launchInfo, setLaunchInfo] = useState<LaunchInfo | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const jobTypes = useRef(new Map<string, ScanType>());
+  const lastRequestedType = useRef<ScanType>("Quick");
+  const seq = useRef(1);
+
+  const t = useCallback(
+    (key: DictKey, vars?: Record<string, string | number>) => translate(lang, key, vars),
+    [lang],
+  );
+  const tNow = (key: DictKey, vars?: Record<string, string | number>) => translate(langRef.current, key, vars);
+
+  const scanTypeLabel = useCallback(
+    (st: ScanType) => t(st === "Quick" ? "scanTypeQuick" : st === "Full" ? "scanTypeFull" : "scanTypeCustom"),
+    [t],
+  );
+
+  // ---- persistence -------------------------------------------------------
+  useEffect(() => save(KEYS.persona, persona), [persona]);
+  useEffect(() => {
+    save(KEYS.lang, lang);
+    document.documentElement.lang = lang === "zh-TW" ? "zh-Hant-TW" : "en";
+  }, [lang]);
+  useEffect(() => save(KEYS.history, history.slice(0, MAX_HISTORY)), [history]);
+  useEffect(
+    () => save(KEYS.threats, threats.slice(0, MAX_THREATS).map(({ busy: _b, ...rest }) => rest)),
+    [threats],
+  );
+  useEffect(() => save(KEYS.updateLog, updateLog.slice(0, MAX_UPDATE_LOG)), [updateLog]);
+  useEffect(() => {
+    if (lastUpdateCheck) save(KEYS.lastCheck, lastUpdateCheck);
+  }, [lastUpdateCheck]);
+
+  // ---- toasts --------------------------------------------------------------
+  const dismissToast = useCallback((id: number) => setToasts((ts) => ts.filter((x) => x.id !== id)), []);
+  const toast = useCallback(
+    (tone: ToastTone, text: string) => {
+      const id = seq.current++;
+      setToasts((ts) => [...ts.slice(-4), { id, tone, text }]);
+      window.setTimeout(() => dismissToast(id), tone === "error" ? 8000 : 4500);
+    },
+    [dismissToast],
+  );
+  const toastError = useCallback(
+    (err: unknown) => {
+      const e: UiError = toUiError(err);
+      toast("error", e.kind === "DaemonUnavailable" ? tNow("statusDisconnected") : e.message);
+    },
+    [toast],
+  );
+
+  const pushEvent = useCallback((kind: string, text: string, tone: EventLogEntry["tone"]) => {
+    const id = seq.current++;
+    setEventLog((log) => [{ id, at: Date.now(), kind, text, tone }, ...log].slice(0, MAX_EVENT_LOG));
+  }, []);
+
+  const pushUpdateLog = useCallback((message: string, tone: UpdateLogEntry["tone"]) => {
+    setUpdateLog((log) => [{ at: Date.now(), message, tone }, ...log].slice(0, MAX_UPDATE_LOG));
+  }, []);
+
+  // ---- data refresh --------------------------------------------------------
+  const refreshStatus = useCallback(async () => {
+    try {
+      const s = await api.getStatus();
+      setStatus(s);
+      setConnected(true);
+    } catch (err) {
+      if (toUiError(err).kind === "DaemonUnavailable") {
+        setConnected(false);
+        setStatus(null);
+      }
+    }
+  }, []);
+
+  const refreshConfig = useCallback(async () => {
+    try {
+      setConfig(await api.getConfig());
+    } catch {
+      /* surfaced through connection state */
+    }
+  }, []);
+
+  const markAutoQuarantined = useCallback((entries: QuarantineEntry[]) => {
+    setThreats((list) =>
+      list.map((th) => {
+        if (th.status !== "pending") return th;
+        const hit = entries.some(
+          (e) => e.original_path === th.report.path && (!th.report.sha256 || e.sha256 === th.report.sha256),
+        );
+        return hit ? { ...th, status: "auto" as ThreatStatus } : th;
+      }),
+    );
+  }, []);
+
+  const refreshQuarantine = useCallback(async () => {
+    try {
+      const entries = await api.listQuarantine();
+      setQuarantine(entries);
+      markAutoQuarantined(entries);
+    } catch {
+      /* ignore */
+    }
+  }, [markAutoQuarantined]);
+
+  const refreshAll = useCallback(async () => {
+    await refreshStatus();
+    await Promise.all([refreshConfig(), refreshQuarantine()]);
+  }, [refreshStatus, refreshConfig, refreshQuarantine]);
+
+  // ---- daemon push events ----------------------------------------------------
+  const handleEvent = useCallback(
+    (ev: IpcEvent) => {
+      const now = Date.now();
+      if ("ScanProgress" in ev) {
+        const p = ev.ScanProgress;
+        setJobs((js) => {
+          const idx = js.findIndex((j) => j.jobId === p.job_id);
+          if (idx === -1) {
+            const scanType = jobTypes.current.get(p.job_id) ?? lastRequestedType.current;
+            return [
+              ...js,
+              {
+                jobId: p.job_id,
+                scanType,
+                startedAt: now,
+                scannedFiles: p.scanned_files,
+                threatsFound: p.threats_found,
+                currentPath: p.current_path,
+                lastEventAt: now,
+                cancelling: false,
+                rateHistory: [],
+                lastSampleFiles: 0,
+              },
+            ];
+          }
+          const next = js.slice();
+          const cur = next[idx]!;
+          next[idx] = {
+            ...cur,
+            scannedFiles: Math.max(cur.scannedFiles, p.scanned_files),
+            threatsFound: Math.max(cur.threatsFound, p.threats_found),
+            currentPath: p.current_path,
+            lastEventAt: now,
+          };
+          return next;
+        });
+      } else if ("ThreatDetected" in ev) {
+        const { job_id, report } = ev.ThreatDetected;
+        const key = threatKey(job_id, report);
+        setThreats((list) =>
+          list.some((x) => x.key === key)
+            ? list
+            : [{ key, jobId: job_id, report, detectedAt: now, status: "pending" as ThreatStatus }, ...list].slice(
+                0,
+                MAX_THREATS,
+              ),
+        );
+        const cls = verdictClass(report.verdict);
+        pushEvent(
+          "ThreatDetected",
+          `${threatName(report.verdict)} ← ${safeDisplay(report.path)}`,
+          cls === "malicious" ? "danger" : "warn",
+        );
+      } else if ("ScanCompleted" in ev) {
+        const s = ev.ScanCompleted.summary;
+        setJobs((js) => js.filter((j) => j.jobId !== s.job_id));
+        setHistory((h) => [s, ...h.filter((x) => x.job_id !== s.job_id)].slice(0, MAX_HISTORY));
+        jobTypes.current.delete(s.job_id);
+        const label = translate(
+          langRef.current,
+          s.scan_type === "Quick" ? "scanTypeQuick" : s.scan_type === "Full" ? "scanTypeFull" : "scanTypeCustom",
+        );
+        if (s.cancelled) {
+          toast("info", tNow("scanCancelledToast"));
+        } else {
+          toast(
+            s.threats_found + s.suspicious_found > 0 ? "warn" : "success",
+            tNow("scanCompleted", { type: label, n: s.scanned_files, t: s.threats_found + s.suspicious_found }),
+          );
+        }
+        pushEvent(
+          "ScanCompleted",
+          `${label} · ${s.scanned_files} files · ${s.threats_found} threats · ${s.duration_ms} ms${s.cancelled ? " · cancelled" : ""}`,
+          s.threats_found > 0 ? "danger" : "ok",
+        );
+        void refreshQuarantine();
+        void refreshStatus();
+      } else if ("UpdateStatus" in ev) {
+        const u = ev.UpdateStatus;
+        pushUpdateLog(u.message, u.in_progress ? "progress" : "info");
+        pushEvent("UpdateStatus", u.message, "info");
+        if (!u.in_progress) void refreshStatus();
+      } else if ("ShieldAlert" in ev) {
+        const a = ev.ShieldAlert;
+        pushEvent("ShieldAlert", `${a.shield_type}: ${safeDisplay(a.path)} → ${a.action_taken}`, "danger");
+        toast("warn", `${a.shield_type}: ${fileName(safeDisplay(a.path))} → ${a.action_taken}`);
+      }
+    },
+    [pushEvent, pushUpdateLog, refreshQuarantine, refreshStatus, toast],
+  );
+
+  // Subscribe once to bridge events.
+  useEffect(() => {
+    if (!tauri) return;
+    const unsubs: Array<Promise<() => void>> = [
+      onDaemonEvent(handleEvent),
+      onConnection((s) => {
+        setEndpoint(s.endpoint);
+        setConnected(s.connected);
+        pushEvent("Connection", s.connected ? "connected" : "disconnected", s.connected ? "ok" : "warn");
+        if (s.connected) void refreshAll();
+        else setStatus(null);
+      }),
+    ];
+    void api
+      .connectionState()
+      .then((s) => {
+        setEndpoint(s.endpoint);
+        setConnected(s.connected);
+      })
+      .catch(() => undefined);
+    void refreshAll();
+    void api
+      .daemonLaunchInfo()
+      .then(setLaunchInfo)
+      .catch(() => undefined);
+    return () => {
+      unsubs.forEach((p) => void p.then((un) => un()).catch(() => undefined));
+    };
+  }, []);
+
+  // Poll status while connected.
+  useEffect(() => {
+    if (!tauri || !connected) return;
+    const id = window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [tauri, connected, refreshStatus]);
+
+  // 1 Hz telemetry ticker: throughput samples + elapsed time re-render.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (jobs.length === 0) return;
+    const id = window.setInterval(() => {
+      setJobs((js) =>
+        js.map((j) => ({
+          ...j,
+          rateHistory: [...j.rateHistory, Math.max(0, j.scannedFiles - j.lastSampleFiles)].slice(-60),
+          lastSampleFiles: j.scannedFiles,
+        })),
+      );
+      setTick((x) => x + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [jobs.length]);
+
+  // ---- actions ---------------------------------------------------------------
+  const setPersona = useCallback((p: Persona) => setPersonaState(p), []);
+  const togglePersona = useCallback(() => setPersonaState((p) => (p === "light" ? "dark" : "light")), []);
+  const toggleLang = useCallback(() => setLang((l) => (l === "zh-TW" ? "en" : "zh-TW")), []);
+
+  const startScan = useCallback(
+    async (type: ScanType, paths: string[] = []) => {
+      lastRequestedType.current = type;
+      try {
+        const jobId = await api.startScan(type, paths);
+        jobTypes.current.set(jobId, type);
+        setJobs((js) =>
+          js.some((j) => j.jobId === jobId)
+            ? js.map((j) => (j.jobId === jobId ? { ...j, scanType: type } : j))
+            : [
+                ...js,
+                {
+                  jobId,
+                  scanType: type,
+                  startedAt: Date.now(),
+                  scannedFiles: 0,
+                  threatsFound: 0,
+                  currentPath: "",
+                  lastEventAt: Date.now(),
+                  cancelling: false,
+                  rateHistory: [],
+                  lastSampleFiles: 0,
+                },
+              ],
+        );
+        toast("info", tNow("scanStarted", { type: scanTypeLabel(type) }));
+        pushEvent("ScanStarted", `${type} · job ${jobId}`, "info");
+      } catch (err) {
+        toastError(err);
+      }
+    },
+    [toast, toastError, pushEvent, scanTypeLabel],
+  );
+
+  const pickCustomScan = useCallback(
+    async (mode: "folders" | "files") => {
+      try {
+        const picked = await openDialog({
+          directory: mode === "folders",
+          multiple: true,
+          title: tNow("scanCustom"),
+        });
+        if (!picked) return;
+        const paths = Array.isArray(picked) ? picked : [picked];
+        if (paths.length > 0) await startScan("Custom", paths);
+      } catch (err) {
+        toastError(err);
+      }
+    },
+    [startScan, toastError],
+  );
+
+  const cancelScan = useCallback(
+    async (jobId: string) => {
+      setJobs((js) => js.map((j) => (j.jobId === jobId ? { ...j, cancelling: true } : j)));
+      try {
+        await api.cancelScan(jobId);
+      } catch (err) {
+        setJobs((js) => js.map((j) => (j.jobId === jobId ? { ...j, cancelling: false } : j)));
+        toastError(err);
+      }
+    },
+    [toastError],
+  );
+
+  const saveConfig = useCallback(
+    async (cfg: AppConfig) => {
+      try {
+        const saved = await api.updateConfig(cfg);
+        setConfig(saved);
+        toast("success", tNow("configSaved"));
+        void refreshStatus();
+        return true;
+      } catch (err) {
+        toastError(err);
+        return false;
+      }
+    },
+    [toast, toastError, refreshStatus],
+  );
+
+  const configRef = useRef(config);
+  configRef.current = config;
+  const patchConfig = useCallback(
+    async (patch: Partial<AppConfig>) => {
+      const base = configRef.current;
+      if (!base) {
+        toast("error", tNow("statusDisconnected"));
+        return false;
+      }
+      return saveConfig({ ...base, ...patch });
+    },
+    [saveConfig, toast],
+  );
+
+  const setThreatBusy = (key: string, busy: boolean) =>
+    setThreats((list) => list.map((x) => (x.key === key ? { ...x, busy } : x)));
+
+  const threatsRef = useRef(threats);
+  threatsRef.current = threats;
+
+  const quarantineOne = useCallback(async (th: ThreatItem): Promise<boolean> => {
+    setThreatBusy(th.key, true);
+    try {
+      const entry = await api.quarantineFile(th.report.path, threatName(th.report.verdict));
+      setThreats((list) => list.map((x) => (x.key === th.key ? { ...x, busy: false, status: "quarantined" } : x)));
+      setQuarantine((q) => [entry, ...q.filter((e) => e.id !== entry.id)]);
+      return true;
+    } catch (err) {
+      setThreatBusy(th.key, false);
+      toastError(err);
+      return false;
+    }
+  }, [toastError]);
+
+  const quarantineThreat = useCallback(
+    async (key: string) => {
+      const th = threatsRef.current.find((x) => x.key === key);
+      if (!th || th.status !== "pending") return;
+      if (await quarantineOne(th)) {
+        toast("success", tNow("quarantinedToast", { name: threatName(th.report.verdict) }));
+      }
+    },
+    [quarantineOne, toast],
+  );
+
+  const quarantineAllPending = useCallback(async () => {
+    const pending = threatsRef.current.filter((x) => x.status === "pending");
+    let ok = 0;
+    for (const th of pending) {
+      if (await quarantineOne(th)) ok += 1;
+    }
+    if (ok > 0) toast("success", tNow("quarantinedToast", { name: `${ok} / ${pending.length}` }));
+    void refreshQuarantine();
+  }, [quarantineOne, toast, refreshQuarantine]);
+
+  const ignoreThreat = useCallback((key: string) => {
+    setThreats((list) => list.map((x) => (x.key === key ? { ...x, status: "ignored" } : x)));
+  }, []);
+
+  const clearResolvedThreats = useCallback(() => {
+    setThreats((list) => list.filter((x) => x.status === "pending"));
+  }, []);
+
+  const restoreEntry = useCallback(
+    async (id: string) => {
+      try {
+        const restored = await api.restoreQuarantine(id);
+        setQuarantine((q) => q.filter((e) => e.id !== id));
+        toast("success", tNow("restoredToast", { path: safeDisplay(restored) }));
+        return true;
+      } catch (err) {
+        toastError(err);
+        return false;
+      }
+    },
+    [toast, toastError],
+  );
+
+  const deleteEntry = useCallback(
+    async (id: string) => {
+      const entry = quarantine.find((e) => e.id === id);
+      try {
+        await api.deleteQuarantine(id);
+        setQuarantine((q) => q.filter((e) => e.id !== id));
+        toast("success", tNow("deletedToast", { name: entry ? entry.threat_name : id }));
+        return true;
+      } catch (err) {
+        toastError(err);
+        return false;
+      }
+    },
+    [quarantine, toast, toastError],
+  );
+
+  const checkUpdates = useCallback(async () => {
+    if (updating) return;
+    setUpdating(true);
+    pushUpdateLog(tNow("checking"), "progress");
+    try {
+      const r = await api.checkAndApplyUpdates();
+      setLastUpdateCheck(Date.now());
+      const msg = r.updated
+        ? tNow("updateOk", { ver: r.currentDbVersion })
+        : tNow("updateNone", { ver: r.currentDbVersion });
+      pushUpdateLog(`${msg} — ${r.message}`, "ok");
+      toast("success", msg);
+      void refreshStatus();
+    } catch (err) {
+      const e = toUiError(err);
+      pushUpdateLog(e.message, "error");
+      toastError(err);
+    } finally {
+      setUpdating(false);
+    }
+  }, [updating, pushUpdateLog, toast, toastError, refreshStatus]);
+
+  const importOfflineBundle = useCallback(async () => {
+    if (importing) return;
+    let dir: string | null = null;
+    try {
+      const picked = await openDialog({ directory: true, multiple: false, title: tNow("pickBundle") });
+      dir = Array.isArray(picked) ? (picked[0] ?? null) : picked;
+    } catch (err) {
+      toastError(err);
+      return;
+    }
+    if (!dir) return;
+    setImporting(true);
+    pushUpdateLog(`${tNow("importing")} ${safeDisplay(dir)}`, "progress");
+    try {
+      const r = await api.applyOfflineUpdate(dir);
+      setLastUpdateCheck(Date.now());
+      const msg = r.updated
+        ? tNow("updateOk", { ver: r.currentDbVersion })
+        : tNow("updateNone", { ver: r.currentDbVersion });
+      pushUpdateLog(`${msg} — ${r.message}`, "ok");
+      toast("success", msg);
+      void refreshStatus();
+    } catch (err) {
+      pushUpdateLog(toUiError(err).message, "error");
+      toastError(err);
+    } finally {
+      setImporting(false);
+    }
+  }, [importing, pushUpdateLog, toast, toastError, refreshStatus]);
+
+  const launchDaemon = useCallback(async () => {
+    if (launching) return;
+    setLaunching(true);
+    try {
+      const r = await api.launchDaemon();
+      toast("success", tNow("daemonStarted", { pid: r.pid }));
+      await refreshAll();
+    } catch (err) {
+      toastError(err);
+      void api
+        .daemonLaunchInfo()
+        .then(setLaunchInfo)
+        .catch(() => undefined);
+    } finally {
+      setLaunching(false);
+    }
+  }, [launching, toast, toastError, refreshAll]);
+
+  const copyText = useCallback(async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  // Tray quick actions (window is shown by the Rust side first).
+  const startScanRef = useRef(startScan);
+  startScanRef.current = startScan;
+  const checkUpdatesRef = useRef(checkUpdates);
+  checkUpdatesRef.current = checkUpdates;
+  useEffect(() => {
+    if (!tauri) return;
+    const un = onTrayAction((action) => {
+      if (action === "quick-scan") void startScanRef.current("Quick");
+      else if (action === "check-update") void checkUpdatesRef.current();
+    });
+    return () => void un.then((f) => f()).catch(() => undefined);
+  }, [tauri]);
+
+  const activeJob = jobs.length > 0 ? jobs[jobs.length - 1]! : null;
+  const pendingThreats = useMemo(() => threats.filter((x) => x.status === "pending"), [threats]);
+
+  const value: Guard = {
+    persona,
+    lang,
+    tauri,
+    connected,
+    endpoint,
+    status,
+    config,
+    quarantine,
+    jobs,
+    threats,
+    history,
+    updateLog,
+    eventLog,
+    lastUpdateCheck,
+    updating,
+    importing,
+    launching,
+    launchInfo,
+    toasts,
+    activeJob,
+    pendingThreats,
+    scanTypeLabel,
+    t,
+    setPersona,
+    togglePersona,
+    toggleLang,
+    startScan,
+    pickCustomScan,
+    cancelScan,
+    refreshAll,
+    refreshQuarantine,
+    saveConfig,
+    patchConfig,
+    quarantineThreat,
+    quarantineAllPending,
+    ignoreThreat,
+    clearResolvedThreats,
+    restoreEntry,
+    deleteEntry,
+    checkUpdates,
+    importOfflineBundle,
+    launchDaemon,
+    toast,
+    dismissToast,
+    copyText,
+  };
+
+  return <GuardCtx.Provider value={value}>{children}</GuardCtx.Provider>;
+}
+
+export function useGuard(): Guard {
+  const ctx = useContext(GuardCtx);
+  if (!ctx) throw new Error("useGuard must be used inside <GuardProvider>");
+  return ctx;
+}

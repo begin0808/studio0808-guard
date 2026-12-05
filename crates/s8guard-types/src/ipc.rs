@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Local IPC protocol contracts (NDJSON) with strict 1 MiB message size enforcement.
+
+use std::path::PathBuf;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{AppConfig, FileScanReport, QuarantineEntry, S8Error, ScanSummary, ScanType};
+
+/// Hard maximum size in bytes for a single IPC NDJSON message (1 MiB) to prevent memory DoS.
+pub const MAX_IPC_MESSAGE_BYTES: usize = 1_048_576;
+
+/// Canonical IPC error message returned when a payload exceeds `MAX_IPC_MESSAGE_BYTES`.
+pub const IPC_PAYLOAD_LIMIT_ERROR: &str = "payload exceeds 1MB limit";
+
+/// Snapshot of daemon health and protection status.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonStatus {
+    pub version: String,
+    pub db_version: u64,
+    pub offline_mode: bool,
+    pub active_scan_jobs: u32,
+    pub realtime_shield_active: bool,
+    pub canary_shield_active: bool,
+    pub uptime_seconds: u64,
+}
+
+/// Request sent from UI or CLI to `s8guard-daemon`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IpcRequest {
+    GetStatus,
+    StartScan {
+        paths: Vec<PathBuf>,
+        scan_type: ScanType,
+    },
+    CancelScan {
+        job_id: Uuid,
+    },
+    ListQuarantine,
+    QuarantineFile {
+        path: PathBuf,
+        threat_name: String,
+    },
+    RestoreQuarantine {
+        id: Uuid,
+    },
+    DeleteQuarantine {
+        id: Uuid,
+    },
+    CheckAndApplyUpdates,
+    ApplyOfflineUpdate {
+        bundle_dir: PathBuf,
+    },
+    GetConfig,
+    UpdateConfig {
+        config: AppConfig,
+    },
+}
+
+/// Direct response returned by `s8guard-daemon` for an `IpcRequest`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IpcResponse {
+    Status(DaemonStatus),
+    ScanStarted {
+        job_id: Uuid,
+    },
+    ScanCancelled {
+        job_id: Uuid,
+        cancelled: bool,
+    },
+    QuarantineList {
+        entries: Vec<QuarantineEntry>,
+    },
+    Quarantined {
+        entry: QuarantineEntry,
+    },
+    Restored {
+        id: Uuid,
+        restored_path: PathBuf,
+    },
+    Deleted {
+        id: Uuid,
+    },
+    UpdateResult {
+        updated: bool,
+        current_db_version: u64,
+        message: String,
+    },
+    Config(AppConfig),
+    Ack,
+    Error {
+        message: String,
+    },
+}
+
+/// Asynchronous push event emitted by `s8guard-daemon` to subscribed clients.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IpcEvent {
+    ScanProgress {
+        job_id: Uuid,
+        scanned_files: u64,
+        threats_found: u64,
+        current_path: PathBuf,
+    },
+    ThreatDetected {
+        job_id: Option<Uuid>,
+        report: FileScanReport,
+    },
+    ScanCompleted {
+        summary: ScanSummary,
+    },
+    ShieldAlert {
+        shield_type: String,
+        path: PathBuf,
+        pid: Option<u32>,
+        action_taken: String,
+    },
+    UpdateStatus {
+        in_progress: bool,
+        current_db_version: u64,
+        latest_db_version: Option<u64>,
+        message: String,
+    },
+}
+
+/// Encodes an IPC message into a single newline-terminated NDJSON string,
+/// enforcing the 1 MiB message size ceiling.
+pub fn encode_ndjson<T: Serialize>(message: &T) -> Result<String, S8Error> {
+    let mut json = serde_json::to_string(message).map_err(|err| S8Error::Ipc(err.to_string()))?;
+
+    // Check serialized length including the trailing newline delimiter.
+    if json.len().saturating_add(1) > MAX_IPC_MESSAGE_BYTES {
+        return Err(S8Error::Ipc(IPC_PAYLOAD_LIMIT_ERROR.to_string()));
+    }
+
+    json.push('\n');
+    Ok(json)
+}
+
+/// Decodes a single NDJSON line into an IPC message.
+///
+/// Enforces the 1 MiB payload size limit **before** parsing JSON to prevent
+/// memory exhaustion DoS attacks.
+pub fn decode_ndjson<T: DeserializeOwned>(line: &str) -> Result<T, S8Error> {
+    if line.len() > MAX_IPC_MESSAGE_BYTES {
+        return Err(S8Error::Ipc(IPC_PAYLOAD_LIMIT_ERROR.to_string()));
+    }
+
+    let trimmed = line.trim_end_matches(['\r', '\n']);
+    if trimmed.is_empty() {
+        return Err(S8Error::Ipc("empty IPC payload".to_string()));
+    }
+    if trimmed.contains('\n') {
+        return Err(S8Error::Ipc(
+            "NDJSON payload must not contain embedded newlines".to_string(),
+        ));
+    }
+
+    serde_json::from_str(trimmed).map_err(|err| S8Error::Ipc(err.to_string()))
+}
+
+impl IpcRequest {
+    /// Serializes this request as a single NDJSON line.
+    pub fn to_ndjson_line(&self) -> Result<String, S8Error> {
+        encode_ndjson(self)
+    }
+
+    /// Deserializes an `IpcRequest` from a single NDJSON line, enforcing the 1 MiB cap.
+    pub fn from_ndjson_line(line: &str) -> Result<Self, S8Error> {
+        decode_ndjson(line)
+    }
+}
+
+impl IpcResponse {
+    /// Serializes this response as a single NDJSON line.
+    pub fn to_ndjson_line(&self) -> Result<String, S8Error> {
+        encode_ndjson(self)
+    }
+
+    /// Deserializes an `IpcResponse` from a single NDJSON line, enforcing the 1 MiB cap.
+    pub fn from_ndjson_line(line: &str) -> Result<Self, S8Error> {
+        decode_ndjson(line)
+    }
+}
+
+impl IpcEvent {
+    /// Serializes this event as a single NDJSON line.
+    pub fn to_ndjson_line(&self) -> Result<String, S8Error> {
+        encode_ndjson(self)
+    }
+
+    /// Deserializes an `IpcEvent` from a single NDJSON line, enforcing the 1 MiB cap.
+    pub fn from_ndjson_line(line: &str) -> Result<Self, S8Error> {
+        decode_ndjson(line)
+    }
+}

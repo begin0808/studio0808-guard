@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Studio0808 Guard — Windows release pipeline (FC-12).
+#
+# On a `v*` tag: run the test suite, build s8guard-daemon + s8guard-cli (release),
+# stage them as Tauri `externalBin` sidecars, build the NSIS installer (Traditional
+# Chinese / English, canary-cleanup uninstall hook), optionally Authenticode-sign,
+# and publish the installer, standalone binaries and SHA256SUMS.txt.
+# `workflow_dispatch` produces the same artifacts without publishing (dry run).
+#
+# Optional code signing (off by default):
+#   vars.S8GUARD_CODESIGN_ENABLED = 'true'
+#   secrets.S8GUARD_CODESIGN_PFX_BASE64 / S8GUARD_CODESIGN_PFX_PASSWORD
+#   vars.S8GUARD_CODESIGN_TIMESTAMP (optional RFC 3161 URL)
+# Azure Trusted Signing / SignPath can replace scripts/codesign_windows.ps1 at the
+# same two call sites.
+#
+# Security: `contents: read` by default; only the publish job gets
+# `contents: write`. The tag name is passed through `env:` and validated, never
+# interpolated into a script.
+
+name: Release (Windows)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Build daemon · CLI · NSIS installer
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate tag against app version
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ($env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') { throw "Tag '$env:TAG' is not a SemVer v-tag." }
+          $conf = Get-Content -LiteralPath ui/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          if ($env:TAG -ne "v$($conf.version)") { throw "Tag $env:TAG does not match tauri.conf.json version $($conf.version)." }
+
+      - name: Install Rust toolchain (rustup)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -vV
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            ui/src-tauri/target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('Cargo.lock', 'ui/src-tauri/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-release-
+
+      - name: Test suite gate
+        run: cargo test --workspace --locked
+
+      - name: Build and stage daemon + CLI sidecars
+        run: ./scripts/prepare_tauri_sidecars.ps1 -Build
+
+      - name: Code-sign sidecars (optional)
+        if: ${{ vars.S8GUARD_CODESIGN_ENABLED == 'true' }}
+        env:
+          S8GUARD_CODESIGN_PFX_BASE64: ${{ secrets.S8GUARD_CODESIGN_PFX_BASE64 }}
+          S8GUARD_CODESIGN_PFX_PASSWORD: ${{ secrets.S8GUARD_CODESIGN_PFX_PASSWORD }}
+          S8GUARD_CODESIGN_TIMESTAMP: ${{ vars.S8GUARD_CODESIGN_TIMESTAMP }}
+        run: ./scripts/codesign_windows.ps1 -Files (Get-ChildItem ui/src-tauri/binaries/*.exe).FullName
+
+      - name: Install UI dependencies
+        working-directory: ui
+        run: npm ci --ignore-scripts
+
+      - name: Build NSIS installer (Tauri v2)
+        working-directory: ui
+        run: npx --no-install tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json
+
+      - name: Collect release assets
+        run: |
+          $out = 'dist/release'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $installers = @(Get-ChildItem ui/src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($installers.Count -ne 1) { throw "Expected exactly one NSIS installer, found $($installers.Count)." }
+          Copy-Item -LiteralPath $installers[0].FullName -Destination $out
+          Copy-Item -LiteralPath target/release/s8guard-daemon.exe -Destination $out
+          Copy-Item -LiteralPath target/release/s8guard-cli.exe -Destination $out
+
+      - name: Code-sign installer and standalone binaries (optional)
+        if: ${{ vars.S8GUARD_CODESIGN_ENABLED == 'true' }}
+        env:
+          S8GUARD_CODESIGN_PFX_BASE64: ${{ secrets.S8GUARD_CODESIGN_PFX_BASE64 }}
+          S8GUARD_CODESIGN_PFX_PASSWORD: ${{ secrets.S8GUARD_CODESIGN_PFX_PASSWORD }}
+          S8GUARD_CODESIGN_TIMESTAMP: ${{ vars.S8GUARD_CODESIGN_TIMESTAMP }}
+        run: ./scripts/codesign_windows.ps1 -Files (Get-ChildItem dist/release/*.exe).FullName
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          $out = 'dist/release'
+          $lines = Get-ChildItem -LiteralPath $out -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          }
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $out) 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"))
+          Get-Content -LiteralPath (Join-Path $out 'SHA256SUMS.txt')
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: release
+
+      - name: Verify checksums
+        working-directory: release
+        run: sha256sum --check --strict SHA256SUMS.txt
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::invalid tag"; exit 1; }
+          prerelease=()
+          [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
+          gh release create "$TAG" \
+            --verify-tag \
+            --title "Studio0808 Guard $TAG" \
+            --generate-notes \
+            "${prerelease[@]}" \
+            release/*

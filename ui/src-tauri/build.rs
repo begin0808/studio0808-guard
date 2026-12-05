@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MPL-2.0
+#![forbid(unsafe_code)]
+
+//! Generates Tauri context + per-command ACL permissions. Every app command is
+//! registered in the app manifest so that it is *denied by default* and only
+//! callable when granted in `capabilities/main-window.json`.
+
+const APP_COMMANDS: &[&str] = &[
+    "connection_state",
+    "get_status",
+    "get_config",
+    "update_config",
+    "start_scan",
+    "cancel_scan",
+    "list_quarantine",
+    "quarantine_file",
+    "restore_quarantine",
+    "delete_quarantine",
+    "check_and_apply_updates",
+    "apply_offline_update",
+    "daemon_launch_info",
+    "launch_daemon",
+];
+
+fn main() {
+    let attributes = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(APP_COMMANDS));
+    if let Err(err) = tauri_build::try_build(attributes) {
+        eprintln!("tauri-build failed: {err:#}");
+        std::process::exit(1);
+    }
+}

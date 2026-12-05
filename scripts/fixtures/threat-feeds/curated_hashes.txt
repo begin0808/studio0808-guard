@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+# Studio0808 Guard FC-12 OFFLINE FIXTURE ¡X curated hash list (synthetic).
+# format: sha256_hex|threat_name|severity
+84ba98627935bcab1f789387857a74efff8bd018579393de9c740f1bae107ca5|Trojan.Fixture.Curated|critical
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855|Poisoned.EmptyFile.Curated|critical

@@ -1,0 +1,1205 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Four-stage rapid scan funnel, hot-swappable engine snapshot, and controlled
+//! multi-threaded directory scanner for Studio0808 Guard (`s8guard-core`).
+//!
+//! Pipeline order (`ARCHITECTURE.md` Section 5 — early short-circuit on every hit):
+//! - **Stage 0 (Boundary & Safety Fast Filter)**:
+//!   Reparse point / symlink check, safe read-only handle open (`FileLocked` ->
+//!   `SkippedLocked`), empty-file (`Clean`) and `max_file_size_mb` (`SkippedTooLarge`) caps.
+//! - **Stage 1 (Streaming SHA-256, Kill-Switch & Trusted Signer Fast Filter)**:
+//!   Single-pass bounded read + streaming SHA-256, emergency Kill-Switch whitelist
+//!   short-circuit, and OS code-signature verification (`TrustedOsVendor` ->
+//!   `WhitelistedTrustedSigner`).
+//! - **Stage 2 (Two-Tier Malicious Hash Instant Verdict)**:
+//!   RAM Bloom Filter O(1) rejection (~99.9% clean files, zero SQLite I/O) followed
+//!   by exact SQLite confirmation (`Malicious(HashExact)`).
+//! - **Stage 3 (Deep Content Analysis)**:
+//!   Pure-memory anti-zip-bomb archive unpacking (`PK\x03\x04`), YARA-X compiled
+//!   ruleset matching, static PE heuristics (`goblin`), and optional privacy-preserving
+//!   cloud SHA-256 reputation lookup via `s8guard-cloud` (FC-11; hard-blocked when
+//!   `offline_mode == true`; only unsigned PE and opt-in script files are eligible).
+
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, TrySendError};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use s8guard_cloud::classify_for_cloud;
+use s8guard_pal::{PlatformSecurity, SignatureTrust};
+use s8guard_types::{
+    AppConfig, DetectionSource, FileScanReport, S8Error, ScanSummary, ScanType, ScanVerdict,
+    ThreatSeverity,
+};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+use walkdir::WalkDir;
+
+use crate::hash_db::{
+    hash_bytes, HashLookupOutcome, Sha256Digest, SignatureHashStore, HASH_READ_BUFFER_SIZE,
+};
+use crate::pe_heuristics::{analyze_pe_bytes, is_pe_magic};
+use crate::unpacker::{inspect_zip_bytes, is_zip_magic, ArchiveLimits, ArchiveTraversalAction};
+use crate::yara_engine::YaraEngine;
+
+/// Maximum default worker threads for directory scanning (keeps UI and host responsive).
+pub const MAX_DEFAULT_WORKER_THREADS: usize = 4;
+
+/// Optional privacy-preserving cloud reputation lookup hook (implemented by `s8guard-cloud` in FC-11).
+///
+/// Red Line 4 contract: callers MUST ONLY pass the 64-character hex SHA-256 digest and a coarse
+/// file type tag (e.g. `"pe"`). Never pass file contents, local paths, or user identities.
+pub trait CloudReputationProvider: Send + Sync {
+    /// Queries cloud reputation for a 64-character lowercase hex SHA-256 digest and file type code.
+    ///
+    /// Returning `Ok(None)` indicates an unknown/neutral reputation.
+    fn query_sha256(
+        &self,
+        sha256_hex: &str,
+        file_type_code: &str,
+    ) -> Result<Option<ScanVerdict>, S8Error>;
+}
+
+/// Immutable, thread-safe snapshot of the active scan engine state.
+///
+/// Held behind `Arc<RwLock<Arc<EngineSnapshot>>>` inside [`ScanEngine`] so `FC-06` can
+/// atomically hot-swap updated signature databases, YARA-X rules, and configuration in
+/// sub-millisecond time without interrupting in-flight scan jobs.
+pub struct EngineSnapshot {
+    /// Two-tier SHA-256 malicious hash store and Kill-Switch whitelist.
+    pub hash_store: Arc<SignatureHashStore>,
+    /// Compiled immutable YARA-X ruleset.
+    pub yara_engine: Arc<YaraEngine>,
+    /// Active runtime configuration and safety thresholds.
+    pub config: AppConfig,
+    /// Optional cloud reputation provider (hard-bypassed whenever `config.offline_mode == true`).
+    cloud_provider: Option<Arc<dyn CloudReputationProvider>>,
+}
+
+impl EngineSnapshot {
+    /// Creates a new validated [`EngineSnapshot`] without an attached cloud provider.
+    pub fn new(
+        hash_store: Arc<SignatureHashStore>,
+        yara_engine: Arc<YaraEngine>,
+        config: AppConfig,
+    ) -> Result<Self, S8Error> {
+        config.validate()?;
+        Ok(Self {
+            hash_store,
+            yara_engine,
+            config,
+            cloud_provider: None,
+        })
+    }
+
+    /// Attaches an optional [`CloudReputationProvider`] for Stage 3 online lookups.
+    #[must_use]
+    pub fn with_cloud_provider(mut self, provider: Arc<dyn CloudReputationProvider>) -> Self {
+        self.cloud_provider = Some(provider);
+        self
+    }
+
+    /// Returns the attached cloud reputation provider, if any.
+    #[must_use]
+    pub fn cloud_provider(&self) -> Option<&Arc<dyn CloudReputationProvider>> {
+        self.cloud_provider.as_ref()
+    }
+}
+
+/// Options controlling a multi-threaded directory/path scan job.
+#[derive(Clone)]
+pub struct DirectoryScanOptions {
+    /// Unique identifier for the scan job (propagated into [`ScanSummary`] and progress events).
+    pub job_id: Uuid,
+    /// Scan scope classification (`Quick`, `Full`, `Custom`).
+    pub scan_type: ScanType,
+    /// Optional explicit worker thread count override. Defaults to `min(num_cpus / 2, 4)` (min 1).
+    pub worker_threads: Option<usize>,
+    /// Optional shared cancellation token. Setting it to `true` stops scanning cleanly.
+    pub cancel_flag: Option<Arc<AtomicBool>>,
+}
+
+impl Default for DirectoryScanOptions {
+    fn default() -> Self {
+        Self {
+            job_id: Uuid::new_v4(),
+            scan_type: ScanType::Custom,
+            worker_threads: None,
+            cancel_flag: None,
+        }
+    }
+}
+
+impl DirectoryScanOptions {
+    /// Attaches an external cancellation flag to this scan job.
+    #[must_use]
+    pub fn with_cancel_flag(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.cancel_flag = Some(flag);
+        self
+    }
+
+    /// Overrides the worker thread pool size (clamped to `>= 1`).
+    #[must_use]
+    pub fn with_worker_threads(mut self, threads: usize) -> Self {
+        self.worker_threads = Some(threads.max(1));
+        self
+    }
+
+    /// Sets the [`ScanType`] reported in [`ScanSummary`].
+    #[must_use]
+    pub const fn with_scan_type(mut self, scan_type: ScanType) -> Self {
+        self.scan_type = scan_type;
+        self
+    }
+}
+
+/// Live progress update emitted by [`ScanEngine::scan_paths`] after each file completes.
+#[derive(Debug, Clone)]
+pub struct ScanProgressEvent {
+    /// Active scan job identifier.
+    pub job_id: Uuid,
+    /// Cumulative count of files processed so far.
+    pub scanned_files: u64,
+    /// Cumulative count of confirmed malicious threats detected so far.
+    pub threats_found: u64,
+    /// Cumulative count of suspicious files detected so far.
+    pub suspicious_found: u64,
+    /// Cumulative count of skipped files (reparse point, locked, too large).
+    pub skipped_files: u64,
+    /// Cumulative count of I/O or engine errors encountered so far.
+    pub errors: u64,
+    /// Path of the file most recently processed.
+    pub current_path: PathBuf,
+    /// Detailed per-file scan report for `current_path`.
+    pub report: FileScanReport,
+}
+
+/// Final outcome of a directory or multi-path scan job.
+#[derive(Debug, Clone)]
+pub struct DirectoryScanOutcome {
+    /// Aggregate summary matching the IPC [`ScanSummary`] contract.
+    pub summary: ScanSummary,
+    /// All actionable findings (`Malicious` and `Suspicious`) collected during the scan.
+    pub findings: Vec<FileScanReport>,
+}
+
+/// Computes the default throttled worker pool size: `min(num_cpus / 2, 4)` with a floor of `1`.
+#[must_use]
+pub fn default_worker_threads() -> usize {
+    let cpus = std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(2);
+    (cpus / 2).clamp(1, MAX_DEFAULT_WORKER_THREADS)
+}
+
+/// Primary thread-safe scanning engine implementing the 4-stage funnel and zero-downtime
+/// snapshot hot-swapping.
+pub struct ScanEngine {
+    pal: Arc<dyn PlatformSecurity>,
+    snapshot: Arc<RwLock<Arc<EngineSnapshot>>>,
+}
+
+impl ScanEngine {
+    /// Creates a new [`ScanEngine`] bound to `pal` and an initial validated [`EngineSnapshot`].
+    pub fn new(pal: Arc<dyn PlatformSecurity>, snapshot: EngineSnapshot) -> Result<Self, S8Error> {
+        snapshot.config.validate()?;
+        Ok(Self {
+            pal,
+            snapshot: Arc::new(RwLock::new(Arc::new(snapshot))),
+        })
+    }
+
+    /// Returns a cloned [`Arc<EngineSnapshot>`] currently active for new scan operations.
+    pub fn snapshot(&self) -> Result<Arc<EngineSnapshot>, S8Error> {
+        let guard = self.snapshot.read().map_err(|_| snapshot_lock_err())?;
+        Ok(Arc::clone(&guard))
+    }
+
+    /// Atomically swaps in a brand-new [`EngineSnapshot`] without blocking or interrupting
+    /// in-flight scans (which retain their own `Arc<EngineSnapshot>` until completion).
+    pub fn swap_snapshot(&self, new_snapshot: EngineSnapshot) -> Result<(), S8Error> {
+        new_snapshot.config.validate()?;
+        let next = Arc::new(new_snapshot);
+        let mut guard = self.snapshot.write().map_err(|_| snapshot_lock_err())?;
+        *guard = next;
+        Ok(())
+    }
+
+    /// Atomically updates the active [`AppConfig`] while retaining the current signature stores.
+    pub fn update_config(&self, config: AppConfig) -> Result<(), S8Error> {
+        config.validate()?;
+        let mut guard = self.snapshot.write().map_err(|_| snapshot_lock_err())?;
+        let current = Arc::clone(&guard);
+        let next = EngineSnapshot {
+            hash_store: Arc::clone(&current.hash_store),
+            yara_engine: Arc::clone(&current.yara_engine),
+            config,
+            cloud_provider: current.cloud_provider.clone(),
+        };
+        *guard = Arc::new(next);
+        Ok(())
+    }
+
+    /// Atomically attaches, replaces, or detaches (`None`) the Stage 3.4 cloud reputation
+    /// provider while preserving signature stores and configuration (FC-11).
+    pub fn set_cloud_provider(
+        &self,
+        provider: Option<Arc<dyn CloudReputationProvider>>,
+    ) -> Result<(), S8Error> {
+        let mut guard = self.snapshot.write().map_err(|_| snapshot_lock_err())?;
+        let current = Arc::clone(&guard);
+        let next = EngineSnapshot {
+            hash_store: Arc::clone(&current.hash_store),
+            yara_engine: Arc::clone(&current.yara_engine),
+            config: current.config.clone(),
+            cloud_provider: provider,
+        };
+        *guard = Arc::new(next);
+        Ok(())
+    }
+
+    /// Atomically hot-reloads signature databases (`SignatureHashStore` + `YaraEngine`) while
+    /// preserving the active configuration and cloud provider (designed for `FC-06`).
+    pub fn update_signatures(
+        &self,
+        hash_store: Arc<SignatureHashStore>,
+        yara_engine: Arc<YaraEngine>,
+    ) -> Result<(), S8Error> {
+        let mut guard = self.snapshot.write().map_err(|_| snapshot_lock_err())?;
+        let current = Arc::clone(&guard);
+        let next = EngineSnapshot {
+            hash_store,
+            yara_engine,
+            config: current.config.clone(),
+            cloud_provider: current.cloud_provider.clone(),
+        };
+        *guard = Arc::new(next);
+        Ok(())
+    }
+
+    /// Scans a single file on disk through the complete Stage 0 -> Stage 3 funnel.
+    #[must_use]
+    pub fn scan_file(&self, path: &Path) -> FileScanReport {
+        let started = Instant::now();
+        let snap = match self.snapshot() {
+            Ok(snap) => snap,
+            Err(err) => {
+                return build_report(
+                    path.to_path_buf(),
+                    0,
+                    None,
+                    started,
+                    ScanVerdict::Error {
+                        message: err.to_string(),
+                    },
+                );
+            }
+        };
+
+        self.scan_file_with_snapshot(path, &snap)
+    }
+
+    /// Scans a single file on disk using a caller-held [`EngineSnapshot`].
+    #[must_use]
+    pub fn scan_file_with_snapshot(&self, path: &Path, snap: &EngineSnapshot) -> FileScanReport {
+        let started = Instant::now();
+        let path_buf = path.to_path_buf();
+
+        // ---------------------------------------------------------------------
+        // Stage 0: Boundary & Safety Fast Filter
+        // ---------------------------------------------------------------------
+        match self.pal.is_reparse_or_symlink(path) {
+            Ok(true) => {
+                return build_report(path_buf, 0, None, started, ScanVerdict::SkippedReparsePoint);
+            }
+            Ok(false) => {}
+            Err(err) => {
+                return build_report(path_buf, 0, None, started, map_stage0_error(err));
+            }
+        }
+
+        let mut file = match self.pal.open_safe_readonly(path) {
+            Ok(file) => file,
+            Err(err) => {
+                return build_report(path_buf, 0, None, started, map_stage0_error(err));
+            }
+        };
+
+        let meta = match file.metadata() {
+            Ok(meta) => meta,
+            Err(err) => {
+                return build_report(
+                    path_buf,
+                    0,
+                    None,
+                    started,
+                    map_stage0_error(S8Error::Io(err)),
+                );
+            }
+        };
+
+        if !meta.is_file() {
+            return build_report(
+                path_buf,
+                0,
+                None,
+                started,
+                ScanVerdict::Error {
+                    message: format!("path is not a regular file: {}", path.display()),
+                },
+            );
+        }
+
+        let declared_size = meta.len();
+        if declared_size == 0 {
+            return build_report(path_buf, 0, None, started, ScanVerdict::Clean);
+        }
+
+        let max_file_bytes = snap.config.max_file_size_mb.saturating_mul(1024 * 1024);
+        if declared_size > max_file_bytes {
+            return build_report(
+                path_buf,
+                declared_size,
+                None,
+                started,
+                ScanVerdict::SkippedTooLarge {
+                    size_bytes: declared_size,
+                },
+            );
+        }
+
+        // ---------------------------------------------------------------------
+        // Stage 1: Single-Pass Streaming SHA-256, Kill-Switch & Trusted Signer
+        // ---------------------------------------------------------------------
+        let (bytes, digest) = match read_and_hash_bounded(&mut file, max_file_bytes, path) {
+            Ok(ReadHashOutcome::Data { bytes, digest }) => (bytes, digest),
+            Ok(ReadHashOutcome::TooLarge { observed_bytes }) => {
+                return build_report(
+                    path_buf,
+                    observed_bytes,
+                    None,
+                    started,
+                    ScanVerdict::SkippedTooLarge {
+                        size_bytes: observed_bytes,
+                    },
+                );
+            }
+            Err(err) => {
+                return build_report(
+                    path_buf,
+                    declared_size,
+                    None,
+                    started,
+                    map_stage0_error(err),
+                );
+            }
+        };
+
+        let actual_size = bytes.len() as u64;
+        if bytes.is_empty() {
+            return build_report(path_buf, 0, None, started, ScanVerdict::Clean);
+        }
+
+        let sha256_hex = digest.to_hex();
+
+        match snap.hash_store.is_killswitch_whitelisted(digest.as_bytes()) {
+            Ok(true) => {
+                return build_report(
+                    path_buf,
+                    actual_size,
+                    Some(sha256_hex),
+                    started,
+                    ScanVerdict::WhitelistedCloudKillSwitch,
+                );
+            }
+            Ok(false) => {}
+            Err(err) => {
+                return build_report(
+                    path_buf,
+                    actual_size,
+                    Some(sha256_hex),
+                    started,
+                    ScanVerdict::Error {
+                        message: err.to_string(),
+                    },
+                );
+            }
+        }
+
+        // Verify Authenticode / OS code signature only on executable formats.
+        let sig_trust = if is_pe_magic(&bytes) || has_signed_executable_extension(path) {
+            match self.pal.verify_code_signature(path) {
+                Ok(SignatureTrust::TrustedOsVendor { subject }) => {
+                    return build_report(
+                        path_buf,
+                        actual_size,
+                        Some(sha256_hex),
+                        started,
+                        ScanVerdict::WhitelistedTrustedSigner { signer: subject },
+                    );
+                }
+                Ok(other_trust) => other_trust,
+                Err(S8Error::ReparsePointBlocked { .. }) => {
+                    return build_report(
+                        path_buf,
+                        actual_size,
+                        Some(sha256_hex),
+                        started,
+                        ScanVerdict::SkippedReparsePoint,
+                    );
+                }
+                Err(S8Error::FileLocked { .. }) => {
+                    return build_report(
+                        path_buf,
+                        actual_size,
+                        Some(sha256_hex),
+                        started,
+                        ScanVerdict::SkippedLocked,
+                    );
+                }
+                Err(_) => SignatureTrust::Unsigned,
+            }
+        } else {
+            SignatureTrust::Unsigned
+        };
+
+        // ---------------------------------------------------------------------
+        // Stage 2: Two-Tier Hash Instant Verdict (Bloom Filter + SQLite)
+        // ---------------------------------------------------------------------
+        match snap.hash_store.lookup(digest.as_bytes()) {
+            Ok(HashLookupOutcome::WhitelistedKillSwitch) => {
+                return build_report(
+                    path_buf,
+                    actual_size,
+                    Some(sha256_hex),
+                    started,
+                    ScanVerdict::WhitelistedCloudKillSwitch,
+                );
+            }
+            Ok(HashLookupOutcome::Malicious(hit)) => {
+                return build_report(
+                    path_buf,
+                    actual_size,
+                    Some(sha256_hex),
+                    started,
+                    ScanVerdict::Malicious {
+                        threat_name: hit.threat_name,
+                        severity: hit.severity,
+                        source: DetectionSource::HashExact,
+                    },
+                );
+            }
+            Ok(HashLookupOutcome::Clean) => {}
+            Err(err) => {
+                return build_report(
+                    path_buf,
+                    actual_size,
+                    Some(sha256_hex),
+                    started,
+                    ScanVerdict::Error {
+                        message: err.to_string(),
+                    },
+                );
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Stage 3: Deep Content Analysis
+        // ---------------------------------------------------------------------
+        let display_label = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+
+        let verdict = analyze_content_stage3(&bytes, &digest, &sig_trust, &display_label, snap);
+        build_report(path_buf, actual_size, Some(sha256_hex), started, verdict)
+    }
+
+    /// Scans an in-memory byte buffer through the full content funnel without touching disk.
+    ///
+    /// Ideal for Red Line 5 EICAR memory tests, archive payloads, and stream inspection.
+    #[must_use]
+    pub fn scan_bytes(&self, bytes: &[u8], display_name: &str) -> FileScanReport {
+        let started = Instant::now();
+        let path_buf = PathBuf::from(display_name);
+        let size_bytes = bytes.len() as u64;
+
+        let snap = match self.snapshot() {
+            Ok(snap) => snap,
+            Err(err) => {
+                return build_report(
+                    path_buf,
+                    size_bytes,
+                    None,
+                    started,
+                    ScanVerdict::Error {
+                        message: err.to_string(),
+                    },
+                );
+            }
+        };
+
+        self.scan_bytes_with_snapshot(bytes, display_name, &snap)
+    }
+
+    /// Scans an in-memory byte buffer using a caller-held [`EngineSnapshot`].
+    #[must_use]
+    pub fn scan_bytes_with_snapshot(
+        &self,
+        bytes: &[u8],
+        display_name: &str,
+        snap: &EngineSnapshot,
+    ) -> FileScanReport {
+        let started = Instant::now();
+        let path_buf = PathBuf::from(display_name);
+        let size_bytes = bytes.len() as u64;
+
+        if bytes.is_empty() {
+            return build_report(path_buf, 0, None, started, ScanVerdict::Clean);
+        }
+
+        let max_file_bytes = snap.config.max_file_size_mb.saturating_mul(1024 * 1024);
+        if size_bytes > max_file_bytes {
+            return build_report(
+                path_buf,
+                size_bytes,
+                None,
+                started,
+                ScanVerdict::SkippedTooLarge { size_bytes },
+            );
+        }
+
+        let digest = hash_bytes(bytes);
+        let sha256_hex = digest.to_hex();
+
+        match snap.hash_store.lookup(digest.as_bytes()) {
+            Ok(HashLookupOutcome::WhitelistedKillSwitch) => {
+                return build_report(
+                    path_buf,
+                    size_bytes,
+                    Some(sha256_hex),
+                    started,
+                    ScanVerdict::WhitelistedCloudKillSwitch,
+                );
+            }
+            Ok(HashLookupOutcome::Malicious(hit)) => {
+                return build_report(
+                    path_buf,
+                    size_bytes,
+                    Some(sha256_hex),
+                    started,
+                    ScanVerdict::Malicious {
+                        threat_name: hit.threat_name,
+                        severity: hit.severity,
+                        source: DetectionSource::HashExact,
+                    },
+                );
+            }
+            Ok(HashLookupOutcome::Clean) => {}
+            Err(err) => {
+                return build_report(
+                    path_buf,
+                    size_bytes,
+                    Some(sha256_hex),
+                    started,
+                    ScanVerdict::Error {
+                        message: err.to_string(),
+                    },
+                );
+            }
+        }
+
+        let verdict = analyze_content_stage3(
+            bytes,
+            &digest,
+            &SignatureTrust::Unsigned,
+            display_name,
+            snap,
+        );
+        build_report(path_buf, size_bytes, Some(sha256_hex), started, verdict)
+    }
+
+    /// Recursively scans a single directory (or file path) using a controlled worker pool.
+    pub fn scan_directory<F>(
+        &self,
+        root: &Path,
+        options: DirectoryScanOptions,
+        on_progress: F,
+    ) -> Result<DirectoryScanOutcome, S8Error>
+    where
+        F: Fn(ScanProgressEvent) + Send + Sync,
+    {
+        self.scan_paths(&[root.to_path_buf()], options, on_progress)
+    }
+
+    /// Recursively scans one or more root paths using `walkdir` (`follow_links(false)`) and a
+    /// bounded worker thread pool (`min(num_cpus / 2, 4)` by default), supporting lock-free
+    /// cancellation and live progress callbacks.
+    pub fn scan_paths<F>(
+        &self,
+        roots: &[PathBuf],
+        options: DirectoryScanOptions,
+        on_progress: F,
+    ) -> Result<DirectoryScanOutcome, S8Error>
+    where
+        F: Fn(ScanProgressEvent) + Send + Sync,
+    {
+        let started = Instant::now();
+        let snap = self.snapshot()?;
+        let worker_count = options
+            .worker_threads
+            .unwrap_or_else(default_worker_threads)
+            .max(1);
+        let cancel_flag = options
+            .cancel_flag
+            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+        let job_id = options.job_id;
+
+        let scanned_files = AtomicU64::new(0);
+        let threats_found = AtomicU64::new(0);
+        let suspicious_found = AtomicU64::new(0);
+        let skipped_files = AtomicU64::new(0);
+        let errors = AtomicU64::new(0);
+        let findings: Mutex<Vec<FileScanReport>> = Mutex::new(Vec::new());
+
+        let (tx, rx) = mpsc::sync_channel::<PathBuf>(worker_count.saturating_mul(16).max(16));
+        let shared_rx = Arc::new(Mutex::new(rx));
+        let callback = &on_progress;
+
+        std::thread::scope(|scope| {
+            // Spawn bounded worker threads. Only workers own `Arc` handles to `rx`, ensuring
+            // the channel disconnects immediately if all workers exit early on cancellation.
+            for _ in 0..worker_count {
+                let worker_rx = Arc::clone(&shared_rx);
+                let worker_snap = Arc::clone(&snap);
+                let worker_cancel = Arc::clone(&cancel_flag);
+                let scanned_ref = &scanned_files;
+                let threats_ref = &threats_found;
+                let suspicious_ref = &suspicious_found;
+                let skipped_ref = &skipped_files;
+                let errors_ref = &errors;
+                let findings_ref = &findings;
+
+                scope.spawn(move || loop {
+                    if worker_cancel.load(Ordering::Acquire) {
+                        break;
+                    }
+
+                    let next_path = {
+                        let Ok(guard) = worker_rx.lock() else {
+                            break;
+                        };
+                        guard.recv()
+                    };
+
+                    let Ok(path) = next_path else {
+                        break;
+                    };
+
+                    if worker_cancel.load(Ordering::Acquire) {
+                        break;
+                    }
+
+                    let report = self.scan_file_with_snapshot(&path, &worker_snap);
+
+                    let total_scanned = scanned_ref.fetch_add(1, Ordering::AcqRel) + 1;
+                    match &report.verdict {
+                        ScanVerdict::Malicious { .. } => {
+                            threats_ref.fetch_add(1, Ordering::AcqRel);
+                            if let Ok(mut list) = findings_ref.lock() {
+                                list.push(report.clone());
+                            }
+                        }
+                        ScanVerdict::Suspicious { .. } => {
+                            suspicious_ref.fetch_add(1, Ordering::AcqRel);
+                            if let Ok(mut list) = findings_ref.lock() {
+                                list.push(report.clone());
+                            }
+                        }
+                        ScanVerdict::SkippedTooLarge { .. }
+                        | ScanVerdict::SkippedLocked
+                        | ScanVerdict::SkippedReparsePoint => {
+                            skipped_ref.fetch_add(1, Ordering::AcqRel);
+                        }
+                        ScanVerdict::Error { .. } => {
+                            errors_ref.fetch_add(1, Ordering::AcqRel);
+                        }
+                        ScanVerdict::Clean
+                        | ScanVerdict::WhitelistedTrustedSigner { .. }
+                        | ScanVerdict::WhitelistedCloudKillSwitch => {}
+                    }
+
+                    let event = ScanProgressEvent {
+                        job_id,
+                        scanned_files: total_scanned,
+                        threats_found: threats_ref.load(Ordering::Acquire),
+                        suspicious_found: suspicious_ref.load(Ordering::Acquire),
+                        skipped_files: skipped_ref.load(Ordering::Acquire),
+                        errors: errors_ref.load(Ordering::Acquire),
+                        current_path: path,
+                        report,
+                    };
+                    callback(event);
+                });
+            }
+
+            // Drop parent's handle to `shared_rx` so channel closure depends solely on workers.
+            drop(shared_rx);
+
+            // Producer: walk all requested roots without following symlinks/junctions.
+            'roots: for root in roots {
+                if cancel_flag.load(Ordering::Acquire) {
+                    break;
+                }
+
+                // Anti-LPE/Anti-symlink guard on the root itself before descending.
+                match self.pal.is_reparse_or_symlink(root) {
+                    Ok(true) => {
+                        if !enqueue_with_cancel(&tx, root.clone(), &cancel_flag) {
+                            break 'roots;
+                        }
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(_) => {
+                        // Let `scan_file` record the exact error or locked status.
+                        if !enqueue_with_cancel(&tx, root.clone(), &cancel_flag) {
+                            break 'roots;
+                        }
+                        continue;
+                    }
+                }
+
+                let walker = WalkDir::new(root)
+                    .follow_links(false)
+                    .into_iter()
+                    .filter_entry(|e| {
+                        if e.depth() == 0 {
+                            return true;
+                        }
+                        if e.file_type().is_dir()
+                            && matches!(self.pal.is_reparse_or_symlink(e.path()), Ok(true))
+                        {
+                            skipped_files.fetch_add(1, Ordering::AcqRel);
+                            return false;
+                        }
+                        true
+                    });
+                for entry_res in walker {
+                    if cancel_flag.load(Ordering::Acquire) {
+                        break 'roots;
+                    }
+
+                    let entry = match entry_res {
+                        Ok(entry) => entry,
+                        Err(err) => {
+                            let is_locked = err.io_error().is_some_and(is_locked_io_error);
+                            if is_locked {
+                                skipped_files.fetch_add(1, Ordering::AcqRel);
+                            } else {
+                                errors.fetch_add(1, Ordering::AcqRel);
+                            }
+                            continue;
+                        }
+                    };
+
+                    let ft = entry.file_type();
+                    if (ft.is_symlink() || ft.is_file())
+                        && !enqueue_with_cancel(&tx, entry.into_path(), &cancel_flag)
+                    {
+                        break 'roots;
+                    }
+                }
+            }
+
+            // Close the channel so all workers finish cleanly once queued items drain.
+            drop(tx);
+        });
+
+        let collected_findings = findings
+            .into_inner()
+            .map_err(|_| S8Error::Engine("findings mutex poisoned during scan".to_string()))?;
+
+        let summary = ScanSummary {
+            job_id,
+            scan_type: options.scan_type,
+            scanned_files: scanned_files.load(Ordering::Acquire),
+            threats_found: threats_found.load(Ordering::Acquire),
+            suspicious_found: suspicious_found.load(Ordering::Acquire),
+            skipped_files: skipped_files.load(Ordering::Acquire),
+            errors: errors.load(Ordering::Acquire),
+            duration_ms: duration_ms_u64(started.elapsed()),
+            cancelled: cancel_flag.load(Ordering::Acquire),
+            completed_at: Utc::now(),
+        };
+
+        Ok(DirectoryScanOutcome {
+            summary,
+            findings: collected_findings,
+        })
+    }
+}
+
+/// Deadlock-free bounded channel enqueue that periodically checks `cancel_flag`.
+fn enqueue_with_cancel(
+    tx: &mpsc::SyncSender<PathBuf>,
+    mut path: PathBuf,
+    cancel_flag: &AtomicBool,
+) -> bool {
+    loop {
+        if cancel_flag.load(Ordering::Acquire) {
+            return false;
+        }
+        match tx.try_send(path) {
+            Ok(()) => return true,
+            Err(TrySendError::Full(returned)) => {
+                path = returned;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(TrySendError::Disconnected(_)) => return false,
+        }
+    }
+}
+
+enum ReadHashOutcome {
+    Data {
+        bytes: Vec<u8>,
+        digest: Sha256Digest,
+    },
+    TooLarge {
+        observed_bytes: u64,
+    },
+}
+
+/// Single-pass bounded reader + streaming SHA-256 calculator.
+/// Enforces `max_file_bytes` dynamically to defeat TOCTOU file growth attacks.
+fn read_and_hash_bounded<R: Read>(
+    reader: R,
+    max_file_bytes: u64,
+    path: &Path,
+) -> Result<ReadHashOutcome, S8Error> {
+    let mut limited = reader.take(max_file_bytes.saturating_add(1));
+    let mut hasher = Sha256::new();
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; HASH_READ_BUFFER_SIZE];
+    let mut total_read: u64 = 0;
+
+    loop {
+        let n = match limited.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) if is_locked_io_error(&err) => {
+                return Err(S8Error::FileLocked {
+                    path: path.to_path_buf(),
+                });
+            }
+            Err(err) => return Err(S8Error::Io(err)),
+        };
+
+        total_read = total_read.saturating_add(n as u64);
+        if total_read > max_file_bytes {
+            return Ok(ReadHashOutcome::TooLarge {
+                observed_bytes: total_read,
+            });
+        }
+
+        if let Some(chunk) = buf.get(..n) {
+            hasher.update(chunk);
+            bytes.extend_from_slice(chunk);
+        }
+    }
+
+    let raw: [u8; 32] = hasher.finalize().into();
+    Ok(ReadHashOutcome::Data {
+        bytes,
+        digest: Sha256Digest::from_bytes(raw),
+    })
+}
+
+/// Executes Stage 3 deep content analysis (archive inspection, YARA-X, PE heuristics, optional cloud).
+fn analyze_content_stage3(
+    bytes: &[u8],
+    digest: &Sha256Digest,
+    sig_trust: &SignatureTrust,
+    display_label: &str,
+    snap: &EngineSnapshot,
+) -> ScanVerdict {
+    let mut best_suspicious: Option<ScanVerdict> = None;
+
+    // 3.1 Safe pure-memory ZIP archive inspection (magic-byte detected).
+    if is_zip_magic(bytes) {
+        let limits = ArchiveLimits::from_config(&snap.config);
+        let mut archive_malicious: Option<ScanVerdict> = None;
+
+        let unpack_res = inspect_zip_bytes(bytes, display_label, &limits, |entry| {
+            let member_verdict = scan_archive_member_bytes(entry.bytes, entry.display_path, snap);
+            match member_verdict {
+                ScanVerdict::Malicious {
+                    threat_name,
+                    severity,
+                    source,
+                } => {
+                    archive_malicious = Some(ScanVerdict::Malicious {
+                        threat_name: format!("{threat_name} ({})", entry.display_path),
+                        severity,
+                        source,
+                    });
+                    Ok(ArchiveTraversalAction::Stop)
+                }
+                ScanVerdict::Suspicious {
+                    threat_name,
+                    score,
+                    reasons,
+                } => {
+                    let candidate = ScanVerdict::Suspicious {
+                        threat_name: format!("{threat_name} ({})", entry.display_path),
+                        score,
+                        reasons,
+                    };
+                    update_best_suspicious(&mut best_suspicious, candidate);
+                    Ok(ArchiveTraversalAction::Continue)
+                }
+                _ => Ok(ArchiveTraversalAction::Continue),
+            }
+        });
+
+        if let Some(verdict) = archive_malicious {
+            return verdict;
+        }
+
+        if let Err(err) = unpack_res {
+            return match err {
+                S8Error::ArchiveBombDetected { reason } => ScanVerdict::Malicious {
+                    threat_name: format!("ArchiveBombDetected: {reason}"),
+                    severity: ThreatSeverity::High,
+                    source: DetectionSource::Heuristic {
+                        score: 95,
+                        reasons: vec![format!("ArchiveBombDetected: {reason}")],
+                    },
+                },
+                other => ScanVerdict::Error {
+                    message: other.to_string(),
+                },
+            };
+        }
+    }
+
+    // 3.2 YARA-X compiled rule matching.
+    match snap.yara_engine.scan_bytes(bytes) {
+        Ok(report) => {
+            if let Some(primary) = report.primary_match() {
+                return primary.to_verdict();
+            }
+        }
+        Err(err) => {
+            return ScanVerdict::Error {
+                message: err.to_string(),
+            };
+        }
+    }
+
+    // 3.3 Static PE heuristic scoring (for Windows PE binaries).
+    //
+    // A heuristic-only `Malicious` verdict is held back until after 3.4 so the global
+    // cloud Kill-Switch whitelist can rescue a heuristic false positive (FC-11). Without
+    // a cloud provider (or when offline) the result is identical to returning directly.
+    let is_pe = is_pe_magic(bytes);
+    let mut heuristic_malicious: Option<ScanVerdict> = None;
+    if is_pe {
+        if let Some(report) = analyze_pe_bytes(bytes, sig_trust) {
+            match report.to_verdict(snap.config.heuristic_sensitivity) {
+                Ok(verdict @ ScanVerdict::Malicious { .. }) => heuristic_malicious = Some(verdict),
+                Ok(verdict @ ScanVerdict::Suspicious { .. }) => {
+                    update_best_suspicious(&mut best_suspicious, verdict);
+                }
+                Ok(ScanVerdict::WhitelistedTrustedSigner { signer }) => {
+                    return ScanVerdict::WhitelistedTrustedSigner { signer };
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    return ScanVerdict::Error {
+                        message: err.to_string(),
+                    };
+                }
+            }
+        }
+    }
+
+    // 3.4 Optional cloud SHA-256 reputation check (Red Line 4: strictly blocked in offline_mode).
+    //
+    // Only unknown executables (PE content) and, if `cloud_query_scripts` is enabled,
+    // script files are eligible. Plain text, images, audio/video and any file that
+    // passed OS code-signature verification are never sent. Only the 64-hex digest and
+    // a coarse type code cross this boundary.
+    let is_signature_trusted = matches!(
+        sig_trust,
+        SignatureTrust::TrustedOsVendor { .. } | SignatureTrust::TrustedThirdParty { .. }
+    );
+    if !snap.config.offline_mode && !is_signature_trusted {
+        if let (Some(cloud), Some(file_type)) = (
+            &snap.cloud_provider,
+            classify_for_cloud(is_pe, display_label, snap.config.cloud_query_scripts),
+        ) {
+            let sha256_hex = digest.to_hex();
+            if let Ok(Some(verdict)) = cloud.query_sha256(&sha256_hex, file_type.as_code()) {
+                match verdict {
+                    ScanVerdict::Malicious { .. } | ScanVerdict::WhitelistedCloudKillSwitch => {
+                        return verdict;
+                    }
+                    ScanVerdict::Suspicious { .. } => {
+                        update_best_suspicious(&mut best_suspicious, verdict);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if let Some(verdict) = heuristic_malicious {
+        return verdict;
+    }
+    best_suspicious.unwrap_or(ScanVerdict::Clean)
+}
+
+/// Runs the in-memory Stage 1 -> Stage 3 checks on a single unpacked archive member
+/// (nested ZIP recursion itself is handled directly by [`inspect_zip_bytes`]).
+fn scan_archive_member_bytes(
+    bytes: &[u8],
+    _breadcrumb: &str,
+    snap: &EngineSnapshot,
+) -> ScanVerdict {
+    if bytes.is_empty() {
+        return ScanVerdict::Clean;
+    }
+
+    let digest = hash_bytes(bytes);
+
+    match snap.hash_store.lookup(digest.as_bytes()) {
+        Ok(HashLookupOutcome::WhitelistedKillSwitch) => {
+            return ScanVerdict::WhitelistedCloudKillSwitch;
+        }
+        Ok(HashLookupOutcome::Malicious(hit)) => {
+            return ScanVerdict::Malicious {
+                threat_name: hit.threat_name,
+                severity: hit.severity,
+                source: DetectionSource::HashExact,
+            };
+        }
+        Ok(HashLookupOutcome::Clean) => {}
+        Err(err) => {
+            return ScanVerdict::Error {
+                message: err.to_string(),
+            };
+        }
+    }
+
+    match snap.yara_engine.scan_bytes(bytes) {
+        Ok(report) => {
+            if let Some(primary) = report.primary_match() {
+                return primary.to_verdict();
+            }
+        }
+        Err(err) => {
+            return ScanVerdict::Error {
+                message: err.to_string(),
+            };
+        }
+    }
+
+    if is_pe_magic(bytes) {
+        if let Some(report) = analyze_pe_bytes(bytes, &SignatureTrust::Unsigned) {
+            if let Ok(verdict) = report.to_verdict(snap.config.heuristic_sensitivity) {
+                return verdict;
+            }
+        }
+    }
+
+    ScanVerdict::Clean
+}
+
+fn update_best_suspicious(current: &mut Option<ScanVerdict>, candidate: ScanVerdict) {
+    let candidate_score = match &candidate {
+        ScanVerdict::Suspicious { score, .. } => *score,
+        _ => return,
+    };
+
+    let replace = match current {
+        None => true,
+        Some(ScanVerdict::Suspicious { score, .. }) => candidate_score > *score,
+        Some(_) => true,
+    };
+
+    if replace {
+        *current = Some(candidate);
+    }
+}
+
+fn map_stage0_error(err: S8Error) -> ScanVerdict {
+    match err {
+        S8Error::ReparsePointBlocked { .. } => ScanVerdict::SkippedReparsePoint,
+        S8Error::FileLocked { .. } => ScanVerdict::SkippedLocked,
+        S8Error::FileTooLarge { size_bytes, .. } => ScanVerdict::SkippedTooLarge { size_bytes },
+        S8Error::Io(ref io_err) if is_locked_io_error(io_err) => ScanVerdict::SkippedLocked,
+        other => ScanVerdict::Error {
+            message: other.to_string(),
+        },
+    }
+}
+
+/// Cross-platform check for sharing/lock violation I/O errors (e.g. `ERROR_SHARING_VIOLATION` 32,
+/// `ERROR_LOCK_VIOLATION` 33, `ERROR_USER_MAPPED_FILE` 1224 on Windows).
+fn is_locked_io_error(err: &io::Error) -> bool {
+    if err.kind() == io::ErrorKind::WouldBlock {
+        return true;
+    }
+
+    #[cfg(windows)]
+    {
+        matches!(err.raw_os_error(), Some(32 | 33 | 1224))
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = err;
+        false
+    }
+}
+
+fn has_signed_executable_extension(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "exe" | "dll" | "sys" | "msi" | "ocx" | "scr" | "cpl" | "drv"
+    )
+}
+
+fn build_report(
+    path: PathBuf,
+    size_bytes: u64,
+    sha256: Option<String>,
+    started: Instant,
+    verdict: ScanVerdict,
+) -> FileScanReport {
+    FileScanReport {
+        path,
+        size_bytes,
+        sha256,
+        duration_ms: duration_ms_u64(started.elapsed()),
+        verdict,
+    }
+}
+
+fn duration_ms_u64(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn snapshot_lock_err() -> S8Error {
+    S8Error::Engine("internal EngineSnapshot synchronization lock poisoned".to_string())
+}

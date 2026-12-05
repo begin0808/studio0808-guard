@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Studio0808 Guard — permanent false-positive allowlist (FC-12)
+# =============================================================
+#
+# SHA-256 digests listed here can NEVER be shipped as malicious:
+#   1. `s8guard-cli sig aggregate --allowlist` drops them from every threat feed
+#      before signing (factory-side gate).
+#   2. `s8guard-cli sig pack --whitelist` ships them as the Kill-Switch whitelist,
+#      so clients override any detection of them at runtime (client-side gate).
+#   3. The 0-byte digest is additionally hard-coded in both `s8guard-core`
+#      (`hash_db::EMPTY_FILE_SHA256`) and the aggregator, so it stays protected
+#      even if this file is deleted or edited.
+#
+# Format: one 64-character hex SHA-256 per line. Comments must be on their own
+# line (`sig pack` parses every non-comment line as a bare digest).
+# Every entry must be reproducible from the description above it, e.g.
+#   python -c "import hashlib; print(hashlib.sha256(b'\n').hexdigest())"
+#
+# To request an addition, open a False Positive Report (see CONTRIBUTING.md).
+
+# 0-byte empty file (b"") — PERMANENT, NEVER REMOVE.
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+
+# Single line feed (b"\n")
+01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
+
+# Single CRLF (b"\r\n")
+7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6
+
+# Single space (b" ")
+36a9e7f1c95b82ffb99743e0c5c4ce95d83c9a430aac59f84ef3cbfab6145068
+
+# Single NUL byte (b"\x00")
+6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+
+# 4096 NUL bytes (one zero-filled page / cluster, e.g. pre-allocated placeholders)
+ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7
+
+# UTF-8 byte order mark only (b"\xef\xbb\xbf") — "empty" text file saved by many editors
+f1945cd6c19e56b3c1c78943ef5ec18116907a4ca1efc40a57d48ab1db7adfc5
+
+# UTF-16LE byte order mark only (b"\xff\xfe") — "empty" Unicode text file (Notepad)
+b3d510ef04275ca8e698e5b3cbb0ece3949ef9252f0cdc839e9ee347409a2209

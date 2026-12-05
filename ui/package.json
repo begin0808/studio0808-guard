@@ -1,0 +1,33 @@
+{
+  "name": "s8guard-ui",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MPL-2.0",
+  "description": "Studio0808 Guard dual-persona desktop dashboard (Tauri v2 + React + TypeScript + Tailwind CSS)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "audit:xss": "node scripts/audit-xss.mjs",
+    "check": "tsc --noEmit -p tsconfig.json && node scripts/audit-xss.mjs",
+    "build": "tsc --noEmit -p tsconfig.json && node scripts/audit-xss.mjs && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "lucide-react": "^1.87.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

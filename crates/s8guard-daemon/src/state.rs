@@ -1,0 +1,1218 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Core `DaemonState` uniting `s8guard-core` (`ScanEngine`, `QuarantineVault`),
+//! `s8guard-updater` (`SignatureUpdater`), `s8guard-cloud` (`CloudReputationClient`, FC-11),
+//! `s8guard-pal` / `s8guard-pal-win`, configuration persistence, audit logging, and scan
+//! job orchestration.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use s8guard_cloud::{CloudClientOptions, CloudReputationClient};
+use s8guard_core::{
+    decode_hex, CloudReputationProvider, DirectoryScanOptions, EngineSnapshot, QuarantineConfig,
+    QuarantineVault, RestoreOptions, ScanEngine, SignatureHashStore, YaraEngine, YaraRuleSource,
+    BUILTIN_YARA_RULES,
+};
+use s8guard_pal::PlatformSecurity;
+use s8guard_types::{
+    AppConfig, DaemonStatus, IpcEvent, IpcRequest, IpcResponse, S8Error, ScanSummary, ScanType,
+    ScanVerdict, ThreatSeverity,
+};
+use s8guard_updater::{SignatureUpdater, UpdateOptions, VerifyingKey};
+use tokio::sync::{broadcast, Mutex as AsyncMutex};
+use tracing::{debug, error, info, warn};
+use uuid::Uuid;
+
+use crate::config_store::{
+    cleanup_stale_updater_generations, load_or_init_config, save_config_atomic, DaemonPaths,
+};
+use crate::ipc_protocol::DEFAULT_IPC_ENDPOINT;
+use crate::jobs::{resolve_scan_targets, ScanJobManager};
+use crate::shields::{FrozenProcess, ShieldManager, ShieldOptions, TerminationOutcome};
+
+/// Default background automatic signature update interval (6 hours per `FC-07`).
+pub const DEFAULT_UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+
+/// Default maximum wait time when draining in-flight scans on graceful shutdown.
+pub const DEFAULT_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Broadcast channel capacity for live [`IpcEvent`] fan-out across IPC clients.
+pub const EVENT_BROADCAST_CAPACITY: usize = 1024;
+
+/// Minimum interval between progress broadcasts after the initial burst of files
+/// so large directory scans do not flood IPC clients.
+const PROGRESS_THROTTLE_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Always emit progress unconditionally for the first N scanned files so small
+/// scans and tests observe every single progress step.
+const PROGRESS_UNTHROTTLED_INITIAL_FILES: u64 = 25;
+
+/// Calling client identity attached to each IPC connection for security audit logs.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PeerIdentity {
+    /// Local OS process ID of the connected IPC client (from `GetNamedPipeClientProcessId`).
+    pub pid: Option<u32>,
+}
+
+/// Initialization options for [`DaemonState`] and [`crate::server::DaemonServer`].
+pub struct DaemonOptions {
+    /// Base data directory (`config.json`, `quarantine/`, `updater/`, `db/`).
+    pub data_dir: PathBuf,
+    /// Local IPC endpoint (`\\.\pipe\s8guard-ipc-v1` on Windows).
+    pub ipc_endpoint: String,
+    /// Background automatic signature update check period (default 6 hours).
+    pub update_check_interval: Duration,
+    /// Graceful shutdown deadline for cancelling and draining active scan jobs.
+    pub shutdown_drain_timeout: Duration,
+    /// Optional initial [`AppConfig`] override (if `None`, loaded from `config.json`).
+    pub initial_config: Option<AppConfig>,
+    /// Optional platform implementation override (defaults to `WindowsPlatform` on Windows).
+    pub pal: Option<Arc<dyn PlatformSecurity>>,
+    /// Optional Ed25519 verifying key override (defaults to built-in official key).
+    pub verifying_key: Option<VerifyingKey>,
+    /// Optional custom updater options.
+    pub update_options: UpdateOptions,
+    /// Optional additional YARA rule sources compiled alongside built-in rules when
+    /// no persisted signature bundle exists yet.
+    pub extra_yara_sources: Vec<(String, String)>,
+    /// Optional override for scan worker thread count (`None` uses throttled default).
+    pub scan_worker_threads: Option<usize>,
+    /// FC-09 shield overrides (hot folders, canary folders, debounce window).
+    pub shields: ShieldOptions,
+    /// FC-11 cloud reputation client tuning (timeouts, cache, BYOK endpoints).
+    pub cloud_options: CloudClientOptions,
+}
+
+impl DaemonOptions {
+    /// Creates default production options rooted at `data_dir`.
+    #[must_use]
+    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            ipc_endpoint: DEFAULT_IPC_ENDPOINT.to_string(),
+            update_check_interval: DEFAULT_UPDATE_CHECK_INTERVAL,
+            shutdown_drain_timeout: DEFAULT_SHUTDOWN_DRAIN_TIMEOUT,
+            initial_config: None,
+            pal: None,
+            verifying_key: None,
+            update_options: UpdateOptions::default(),
+            extra_yara_sources: Vec::new(),
+            scan_worker_threads: None,
+            shields: ShieldOptions::default(),
+            cloud_options: CloudClientOptions::default(),
+        }
+    }
+}
+
+/// Deferred scan job launch returned by [`DaemonState::dispatch_request`] when
+/// handling [`IpcRequest::StartScan`], allowing the IPC transport to flush
+/// `IpcResponse::ScanStarted` BEFORE the worker broadcasts `ScanProgress`.
+pub struct DeferredScanLaunch {
+    state: Arc<DaemonState>,
+    job_id: Uuid,
+    targets: Vec<PathBuf>,
+    scan_type: ScanType,
+    cancel_flag: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl DeferredScanLaunch {
+    /// Spawns the prepared scan job on Tokio's blocking thread pool and registers
+    /// its [`tokio::task::JoinHandle`] with [`ScanJobManager`].
+    pub fn spawn(self) {
+        let state = Arc::clone(&self.state);
+        let job_id = self.job_id;
+        let targets = self.targets;
+        let scan_type = self.scan_type;
+        let cancel_flag = self.cancel_flag;
+
+        let handle = tokio::task::spawn_blocking(move || {
+            run_scan_job_blocking(&state, job_id, &targets, scan_type, cancel_flag);
+        });
+        self.state.jobs.attach_handle(job_id, handle);
+    }
+}
+
+/// Outcome of handling a single [`IpcRequest`].
+pub struct DispatchOutcome {
+    /// Direct response to send back to the requesting IPC client.
+    pub response: IpcResponse,
+    /// Optional background scan job to launch immediately AFTER `response` is flushed.
+    pub deferred_scan: Option<DeferredScanLaunch>,
+}
+
+/// Shared runtime state of `s8guard-daemon`.
+pub struct DaemonState {
+    paths: DaemonPaths,
+    pal: Arc<dyn PlatformSecurity>,
+    scan_engine: Arc<ScanEngine>,
+    quarantine: Arc<QuarantineVault>,
+    updater: Arc<SignatureUpdater>,
+    config: Arc<RwLock<AppConfig>>,
+    db_version: Arc<AtomicU64>,
+    last_update_at: Arc<RwLock<Option<DateTime<Utc>>>>,
+    update_lock: Arc<AsyncMutex<()>>,
+    event_tx: broadcast::Sender<IpcEvent>,
+    jobs: Arc<ScanJobManager>,
+    started_at: Instant,
+    scan_worker_threads: Option<usize>,
+    shields: Arc<ShieldManager>,
+    cloud: Arc<CloudReputationClient>,
+}
+
+impl DaemonState {
+    /// Initializes directories (with Windows restricted DACLs), configuration,
+    /// signature stores, encrypted quarantine vault, and scan engine.
+    pub fn initialize(options: &DaemonOptions) -> Result<Arc<Self>, S8Error> {
+        let paths = DaemonPaths::prepare(&options.data_dir)?;
+
+        let config = match &options.initial_config {
+            Some(cfg) => {
+                save_config_atomic(&paths.config_path, cfg)?;
+                cfg.clone()
+            }
+            None => load_or_init_config(&paths.config_path)?,
+        };
+
+        let pal: Arc<dyn PlatformSecurity> = match &options.pal {
+            Some(custom) => Arc::clone(custom),
+            None => default_platform(),
+        };
+
+        let updater = match options.verifying_key {
+            Some(vk) => SignatureUpdater::with_verifying_key(&paths.updater_dir, vk)?,
+            None => SignatureUpdater::new(&paths.updater_dir)?,
+        }
+        .with_options(options.update_options.clone());
+
+        // Cold-start hygiene: clean orphaned versioned SQLite/YARA artifacts not
+        // referenced by `active_state.json` (FC-06 report recommendation).
+        let cleaned = cleanup_stale_updater_generations(&paths.updater_dir);
+        if cleaned > 0 {
+            info!(
+                removed_files = cleaned,
+                "cleaned stale historical updater signature artifacts"
+            );
+        }
+
+        let (hash_store, yara_engine, db_version, last_update_at) =
+            match updater.load_persisted_signatures()? {
+                Some((store, yara)) => {
+                    let manifest = updater.current_manifest()?;
+                    let ver = manifest.as_ref().map_or(0, |m| m.db_version);
+                    let updated_at = manifest.map(|m| m.published_at);
+                    info!(
+                        db_version = ver,
+                        yara_rules = yara.rule_count(),
+                        "loaded persisted signed signature database"
+                    );
+                    (store, yara, ver, updated_at)
+                }
+                None => {
+                    let store = Arc::new(SignatureHashStore::open(&paths.fallback_hash_db_path)?);
+                    let yara = Arc::new(compile_initial_yara(&options.extra_yara_sources)?);
+                    info!(
+                        yara_rules = yara.rule_count(),
+                        "initialized baseline signature database with built-in YARA rules"
+                    );
+                    (store, yara, 0, None)
+                }
+            };
+
+        let vault_cfg = QuarantineConfig {
+            max_file_size_mb: config.max_file_size_mb,
+        };
+        let quarantine = Arc::new(QuarantineVault::open_with_config(
+            &paths.quarantine_dir,
+            vault_cfg,
+        )?);
+
+        // Sync user-approved local exclusions from the quarantine vault into the
+        // active hash store whitelist (FC-05 report recommendation).
+        sync_local_exclusions_into_store(&quarantine, &hash_store);
+
+        // FC-11: privacy-preserving cloud reputation client. No network activity happens
+        // here; `offline_mode` is enforced inside the client and again in Stage 3.4.
+        let cloud = Arc::new(
+            CloudReputationClient::new(&config, options.cloud_options.clone())
+                .map_err(S8Error::from)?,
+        );
+        info!(
+            offline_mode = config.offline_mode,
+            byok_malwarebazaar = config.cloud_byok.malwarebazaar_api_key.is_some(),
+            byok_virustotal = config.cloud_byok.virustotal_api_key.is_some(),
+            "initialized cloud reputation client"
+        );
+
+        let snapshot = EngineSnapshot::new(hash_store, yara_engine, config.clone())?
+            .with_cloud_provider(Arc::clone(&cloud) as Arc<dyn CloudReputationProvider>);
+        let scan_engine = Arc::new(ScanEngine::new(Arc::clone(&pal), snapshot)?);
+
+        let (event_tx, _) = broadcast::channel(EVENT_BROADCAST_CAPACITY);
+        let config = Arc::new(RwLock::new(config));
+
+        let shields = Arc::new(ShieldManager::new(
+            Arc::clone(&scan_engine),
+            Arc::clone(&quarantine),
+            Arc::clone(&pal),
+            event_tx.clone(),
+            Arc::clone(&config),
+            &paths.data_dir,
+            options.shields.clone(),
+        )?);
+
+        Ok(Arc::new(Self {
+            paths,
+            pal,
+            scan_engine,
+            quarantine,
+            updater: Arc::new(updater),
+            config,
+            db_version: Arc::new(AtomicU64::new(db_version)),
+            last_update_at: Arc::new(RwLock::new(last_update_at)),
+            update_lock: Arc::new(AsyncMutex::new(())),
+            event_tx,
+            jobs: Arc::new(ScanJobManager::new()),
+            started_at: Instant::now(),
+            scan_worker_threads: options.scan_worker_threads,
+            shields,
+            cloud,
+        }))
+    }
+
+    /// Returns the FC-11 cloud reputation client shared by every engine snapshot.
+    #[must_use]
+    pub fn cloud_client(&self) -> &Arc<CloudReputationClient> {
+        &self.cloud
+    }
+
+    /// Re-attaches the cloud provider if a signature hot reload produced a snapshot
+    /// without one (defensive: `update_signatures` already preserves it).
+    fn ensure_cloud_provider_attached(&self) {
+        match self.scan_engine.snapshot() {
+            Ok(snap) if snap.cloud_provider().is_some() => {}
+            Ok(_) => {
+                let provider = Arc::clone(&self.cloud) as Arc<dyn CloudReputationProvider>;
+                match self.scan_engine.set_cloud_provider(Some(provider)) {
+                    Ok(()) => info!("re-attached cloud reputation provider after hot reload"),
+                    Err(err) => warn!(error = %err, "failed to re-attach cloud provider"),
+                }
+            }
+            Err(err) => warn!(error = %err, "failed to inspect engine snapshot"),
+        }
+    }
+
+    /// Returns the FC-09 shield manager (hot-folder + canary shields).
+    #[must_use]
+    pub fn shields(&self) -> &Arc<ShieldManager> {
+        &self.shields
+    }
+
+    /// Starts/stops the real-time shields to match the active configuration.
+    /// Runs the blocking work on Tokio's blocking pool.
+    pub async fn reconcile_shields(&self) {
+        let Ok(cfg) = self.current_config() else {
+            return;
+        };
+        let shields = Arc::clone(&self.shields);
+        if let Err(err) = tokio::task::spawn_blocking(move || shields.reconcile(&cfg)).await {
+            warn!(error = %err, "shield reconcile task failed");
+        }
+    }
+
+    /// Stops both shields and removes all canary decoys (daemon shutdown).
+    pub async fn shutdown_shields(&self) {
+        let shields = Arc::clone(&self.shields);
+        if let Err(err) = tokio::task::spawn_blocking(move || shields.shutdown()).await {
+            warn!(error = %err, "shield shutdown task failed");
+        }
+    }
+
+    /// Processes currently frozen by the canary shield, awaiting a decision.
+    #[must_use]
+    pub fn frozen_processes(&self) -> Vec<FrozenProcess> {
+        self.shields.frozen_processes()
+    }
+
+    /// "Allow": resumes a process frozen by the canary shield.
+    pub async fn resume_frozen_process(&self, pid: u32) -> Result<FrozenProcess, S8Error> {
+        let shields = Arc::clone(&self.shields);
+        tokio::task::spawn_blocking(move || shields.resume_frozen_process(pid))
+            .await
+            .map_err(|err| S8Error::Engine(format!("resume task failed: {err}")))?
+    }
+
+    /// "Terminate (and quarantine)": kills a process frozen by the canary
+    /// shield and optionally quarantines its executable image.
+    pub async fn terminate_frozen_process(
+        &self,
+        pid: u32,
+        quarantine_image: bool,
+    ) -> Result<TerminationOutcome, S8Error> {
+        let shields = Arc::clone(&self.shields);
+        tokio::task::spawn_blocking(move || shields.terminate_frozen_process(pid, quarantine_image))
+            .await
+            .map_err(|err| S8Error::Engine(format!("terminate task failed: {err}")))?
+    }
+
+    /// Returns a subscription to all live [`IpcEvent`] broadcasts.
+    #[must_use]
+    pub fn subscribe_events(&self) -> broadcast::Receiver<IpcEvent> {
+        self.event_tx.subscribe()
+    }
+
+    /// Broadcasts an [`IpcEvent`] to all currently connected clients (no-op if none).
+    pub fn publish_event(&self, event: IpcEvent) {
+        let _ = self.event_tx.send(event);
+    }
+
+    /// Returns a reference to the underlying [`ScanEngine`] (e.g. for direct inspection/tests).
+    #[must_use]
+    pub fn scan_engine(&self) -> &Arc<ScanEngine> {
+        &self.scan_engine
+    }
+
+    /// Returns a reference to the underlying [`QuarantineVault`].
+    #[must_use]
+    pub fn quarantine(&self) -> &Arc<QuarantineVault> {
+        &self.quarantine
+    }
+
+    /// Returns a reference to the [`ScanJobManager`].
+    #[must_use]
+    pub fn jobs(&self) -> &Arc<ScanJobManager> {
+        &self.jobs
+    }
+
+    /// Returns the resolved daemon directory layout.
+    #[must_use]
+    pub fn paths(&self) -> &DaemonPaths {
+        &self.paths
+    }
+
+    /// Returns the last recorded signature update timestamp, if any.
+    #[must_use]
+    pub fn last_update_at(&self) -> Option<DateTime<Utc>> {
+        self.last_update_at.read().ok().and_then(|g| *g)
+    }
+
+    /// Returns a cloned snapshot of the active [`AppConfig`].
+    pub fn current_config(&self) -> Result<AppConfig, S8Error> {
+        self.config
+            .read()
+            .map(|guard| guard.clone())
+            .map_err(|_| S8Error::Engine("daemon config lock poisoned".to_string()))
+    }
+
+    /// Builds the current [`DaemonStatus`] snapshot.
+    pub fn build_status(&self) -> Result<DaemonStatus, S8Error> {
+        let cfg = self.current_config()?;
+        let shield_status = self.shields.status();
+        Ok(DaemonStatus {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            db_version: self.db_version.load(Ordering::Acquire),
+            offline_mode: cfg.offline_mode,
+            active_scan_jobs: self.jobs.active_count(),
+            // FC-09: report what is actually running, not what is configured.
+            realtime_shield_active: shield_status.realtime_active,
+            canary_shield_active: shield_status.canary_active,
+            uptime_seconds: self.started_at.elapsed().as_secs(),
+        })
+    }
+
+    /// Dispatches a single validated [`IpcRequest`] and returns its [`DispatchOutcome`].
+    pub async fn dispatch_request(
+        self: &Arc<Self>,
+        request: IpcRequest,
+        peer: PeerIdentity,
+    ) -> DispatchOutcome {
+        match request {
+            IpcRequest::GetStatus => match self.build_status() {
+                Ok(status) => DispatchOutcome {
+                    response: IpcResponse::Status(status),
+                    deferred_scan: None,
+                },
+                Err(err) => err_outcome(err),
+            },
+
+            IpcRequest::StartScan { paths, scan_type } => {
+                for p in &paths {
+                    if let Err(err) = validate_daemon_local_path(p) {
+                        return err_outcome(err);
+                    }
+                }
+                let resolved = match resolve_scan_targets(&paths, scan_type) {
+                    Ok(targets) => targets,
+                    Err(err) => return err_outcome(err),
+                };
+                let (job_id, cancel_flag) = match self.jobs.register_job() {
+                    Ok(pair) => pair,
+                    Err(err) => return err_outcome(err),
+                };
+                info!(
+                    %job_id,
+                    ?scan_type,
+                    target_count = resolved.len(),
+                    client_pid = ?peer.pid,
+                    "scheduled scan job"
+                );
+                DispatchOutcome {
+                    response: IpcResponse::ScanStarted { job_id },
+                    deferred_scan: Some(DeferredScanLaunch {
+                        state: Arc::clone(self),
+                        job_id,
+                        targets: resolved,
+                        scan_type,
+                        cancel_flag,
+                    }),
+                }
+            }
+
+            IpcRequest::CancelScan { job_id } => {
+                let cancelled = self.jobs.cancel_job(job_id);
+                info!(
+                    %job_id,
+                    cancelled,
+                    client_pid = ?peer.pid,
+                    "processed CancelScan request"
+                );
+                DispatchOutcome {
+                    response: IpcResponse::ScanCancelled { job_id, cancelled },
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ListQuarantine => {
+                let vault = Arc::clone(&self.quarantine);
+                match tokio::task::spawn_blocking(move || vault.list_entries()).await {
+                    Ok(Ok(entries)) => DispatchOutcome {
+                        response: IpcResponse::QuarantineList { entries },
+                        deferred_scan: None,
+                    },
+                    Ok(Err(err)) => err_outcome(err),
+                    Err(err) => err_outcome(S8Error::Engine(format!(
+                        "quarantine list task failed: {err}"
+                    ))),
+                }
+            }
+
+            IpcRequest::QuarantineFile { path, threat_name } => {
+                if let Err(err) = validate_daemon_local_path(&path) {
+                    return err_outcome(err);
+                }
+                info!(
+                    path = %path.display(),
+                    threat_name = %threat_name,
+                    client_pid = ?peer.pid,
+                    "AUDIT: QuarantineFile requested"
+                );
+                let vault = Arc::clone(&self.quarantine);
+                let pal = Arc::clone(&self.pal);
+                match tokio::task::spawn_blocking(move || {
+                    vault.quarantine_file(pal.as_ref(), &path, &threat_name, ThreatSeverity::High)
+                })
+                .await
+                {
+                    Ok(Ok(entry)) => DispatchOutcome {
+                        response: IpcResponse::Quarantined { entry },
+                        deferred_scan: None,
+                    },
+                    Ok(Err(err)) => err_outcome(err),
+                    Err(err) => err_outcome(S8Error::Engine(format!(
+                        "quarantine file task failed: {err}"
+                    ))),
+                }
+            }
+
+            IpcRequest::RestoreQuarantine { id } => {
+                warn!(
+                    entry_id = %id,
+                    client_pid = ?peer.pid,
+                    "AUDIT: RestoreQuarantine requested"
+                );
+                let vault = Arc::clone(&self.quarantine);
+                let pal = Arc::clone(&self.pal);
+                match tokio::task::spawn_blocking(move || {
+                    vault.restore_file(pal.as_ref(), id, RestoreOptions::default())
+                })
+                .await
+                {
+                    Ok(Ok(res)) => DispatchOutcome {
+                        response: IpcResponse::Restored {
+                            id: res.entry.id,
+                            restored_path: res.restored_path,
+                        },
+                        deferred_scan: None,
+                    },
+                    Ok(Err(err)) => err_outcome(err),
+                    Err(err) => err_outcome(S8Error::Engine(format!(
+                        "restore quarantine task failed: {err}"
+                    ))),
+                }
+            }
+
+            IpcRequest::DeleteQuarantine { id } => {
+                warn!(
+                    entry_id = %id,
+                    client_pid = ?peer.pid,
+                    "AUDIT: DeleteQuarantine requested"
+                );
+                let vault = Arc::clone(&self.quarantine);
+                match tokio::task::spawn_blocking(move || vault.delete_entry(id)).await {
+                    Ok(Ok(_deleted)) => DispatchOutcome {
+                        response: IpcResponse::Deleted { id },
+                        deferred_scan: None,
+                    },
+                    Ok(Err(err)) => err_outcome(err),
+                    Err(err) => err_outcome(S8Error::Engine(format!(
+                        "delete quarantine task failed: {err}"
+                    ))),
+                }
+            }
+
+            IpcRequest::CheckAndApplyUpdates => {
+                info!(client_pid = ?peer.pid, "manual signature update check requested");
+                let resp = self.execute_update_check(false).await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ApplyOfflineUpdate { bundle_dir } => {
+                if let Err(err) = validate_daemon_local_path(&bundle_dir) {
+                    return err_outcome(err);
+                }
+                info!(
+                    client_pid = ?peer.pid,
+                    bundle_dir = %bundle_dir.display(),
+                    "AUDIT: offline local signature bundle import requested"
+                );
+                let resp = self.execute_offline_update(bundle_dir).await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::GetConfig => match self.current_config() {
+                // FC-11: BYOK API keys never leave the daemon; clients see a placeholder.
+                Ok(cfg) => DispatchOutcome {
+                    response: IpcResponse::Config(cfg.redacted_for_ipc()),
+                    deferred_scan: None,
+                },
+                Err(err) => err_outcome(err),
+            },
+
+            IpcRequest::UpdateConfig { config } => {
+                let resp = self.apply_config_update(config, peer).await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+        }
+    }
+
+    /// Runs a scheduled background update check.
+    ///
+    /// Strictly honours `offline_mode == true` by returning immediately without
+    /// issuing any network requests (Red Line 4).
+    pub async fn run_scheduled_update_check(self: &Arc<Self>) {
+        let Ok(cfg) = self.current_config() else {
+            return;
+        };
+        if cfg.offline_mode {
+            debug!("scheduled auto-update skipped because offline_mode is enabled");
+            return;
+        }
+        info!("starting scheduled background signature update check");
+        let _ = self.execute_update_check(true).await;
+    }
+
+    async fn execute_update_check(self: &Arc<Self>, is_scheduled: bool) -> IpcResponse {
+        let _guard = self.update_lock.lock().await;
+
+        let cfg = match self.current_config() {
+            Ok(c) => c,
+            Err(err) => {
+                return IpcResponse::Error {
+                    message: err.to_string(),
+                };
+            }
+        };
+
+        let current_ver = self.db_version.load(Ordering::Acquire);
+
+        // Red Line 4: Hard short-circuit before touching network stack when offline.
+        if cfg.offline_mode {
+            self.publish_event(IpcEvent::UpdateStatus {
+                in_progress: false,
+                current_db_version: current_ver,
+                latest_db_version: None,
+                message: "skipped: offline_mode is enabled".to_string(),
+            });
+            return if is_scheduled {
+                IpcResponse::UpdateResult {
+                    updated: false,
+                    current_db_version: current_ver,
+                    message: "offline_mode is enabled; update skipped".to_string(),
+                }
+            } else {
+                IpcResponse::Error {
+                    message: S8Error::OfflineModeBlocked.to_string(),
+                }
+            };
+        }
+
+        self.publish_event(IpcEvent::UpdateStatus {
+            in_progress: true,
+            current_db_version: current_ver,
+            latest_db_version: None,
+            message: "checking for signed signature database updates...".to_string(),
+        });
+
+        let updater = Arc::clone(&self.updater);
+        let engine = Arc::clone(&self.scan_engine);
+        let vault = Arc::clone(&self.quarantine);
+
+        let result = tokio::task::spawn_blocking(move || {
+            let update_res = updater.check_and_apply_online(&cfg, Some(engine.as_ref()))?;
+            if let Ok(snap) = engine.snapshot() {
+                sync_local_exclusions_into_store(&vault, &snap.hash_store);
+            }
+            Ok::<_, S8Error>(update_res)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(res)) => {
+                self.ensure_cloud_provider_attached();
+                self.db_version.store(res.new_db_version, Ordering::Release);
+                if let Ok(mut guard) = self.last_update_at.write() {
+                    *guard = Some(Utc::now());
+                }
+                let msg = format!(
+                    "updated signature database from v{} to v{} ({} hashes, {} YARA rules)",
+                    res.previous_db_version,
+                    res.new_db_version,
+                    res.hashes_loaded,
+                    res.yara_rules_loaded
+                );
+                info!("{msg}");
+                self.publish_event(IpcEvent::UpdateStatus {
+                    in_progress: false,
+                    current_db_version: res.new_db_version,
+                    latest_db_version: Some(res.new_db_version),
+                    message: msg.clone(),
+                });
+                IpcResponse::UpdateResult {
+                    updated: true,
+                    current_db_version: res.new_db_version,
+                    message: msg,
+                }
+            }
+            Ok(Err(S8Error::RollbackDetected { current, incoming })) if incoming == current => {
+                let msg = format!("signature database is already up to date (v{current})");
+                debug!("{msg}");
+                self.publish_event(IpcEvent::UpdateStatus {
+                    in_progress: false,
+                    current_db_version: current,
+                    latest_db_version: Some(current),
+                    message: msg.clone(),
+                });
+                IpcResponse::UpdateResult {
+                    updated: false,
+                    current_db_version: current,
+                    message: msg,
+                }
+            }
+            Ok(Err(err)) => {
+                let msg = format!("signature update failed: {err}");
+                warn!("{msg}");
+                self.publish_event(IpcEvent::UpdateStatus {
+                    in_progress: false,
+                    current_db_version: current_ver,
+                    latest_db_version: None,
+                    message: msg.clone(),
+                });
+                IpcResponse::Error { message: msg }
+            }
+            Err(join_err) => {
+                let msg = format!("signature update task failed: {join_err}");
+                error!("{msg}");
+                self.publish_event(IpcEvent::UpdateStatus {
+                    in_progress: false,
+                    current_db_version: current_ver,
+                    latest_db_version: None,
+                    message: msg.clone(),
+                });
+                IpcResponse::Error { message: msg }
+            }
+        }
+    }
+
+    async fn execute_offline_update(self: &Arc<Self>, bundle_dir: PathBuf) -> IpcResponse {
+        let _guard = self.update_lock.lock().await;
+        let current_ver = self.db_version.load(Ordering::Acquire);
+
+        self.publish_event(IpcEvent::UpdateStatus {
+            in_progress: true,
+            current_db_version: current_ver,
+            latest_db_version: None,
+            message: format!(
+                "verifying and importing offline signature bundle from {}...",
+                bundle_dir.display()
+            ),
+        });
+
+        let updater = Arc::clone(&self.updater);
+        let engine = Arc::clone(&self.scan_engine);
+        let vault = Arc::clone(&self.quarantine);
+
+        let result = tokio::task::spawn_blocking(move || {
+            let update_res = updater.apply_from_local_dir(&bundle_dir, Some(engine.as_ref()))?;
+            if let Ok(snap) = engine.snapshot() {
+                sync_local_exclusions_into_store(&vault, &snap.hash_store);
+            }
+            Ok::<_, S8Error>(update_res)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(res)) => {
+                self.ensure_cloud_provider_attached();
+                self.db_version.store(res.new_db_version, Ordering::Release);
+                if let Ok(mut guard) = self.last_update_at.write() {
+                    *guard = Some(Utc::now());
+                }
+                let msg = format!(
+                    "imported offline signature bundle v{} -> v{} ({} hashes, {} YARA rules)",
+                    res.previous_db_version,
+                    res.new_db_version,
+                    res.hashes_loaded,
+                    res.yara_rules_loaded
+                );
+                info!("{msg}");
+                self.publish_event(IpcEvent::UpdateStatus {
+                    in_progress: false,
+                    current_db_version: res.new_db_version,
+                    latest_db_version: Some(res.new_db_version),
+                    message: msg.clone(),
+                });
+                IpcResponse::UpdateResult {
+                    updated: true,
+                    current_db_version: res.new_db_version,
+                    message: msg,
+                }
+            }
+            Ok(Err(err)) => {
+                let msg = format!("offline signature import failed: {err}");
+                warn!("{msg}");
+                self.publish_event(IpcEvent::UpdateStatus {
+                    in_progress: false,
+                    current_db_version: current_ver,
+                    latest_db_version: None,
+                    message: msg.clone(),
+                });
+                IpcResponse::Error { message: msg }
+            }
+            Err(join_err) => {
+                let msg = format!("offline signature import task failed: {join_err}");
+                error!("{msg}");
+                self.publish_event(IpcEvent::UpdateStatus {
+                    in_progress: false,
+                    current_db_version: current_ver,
+                    latest_db_version: None,
+                    message: msg.clone(),
+                });
+                IpcResponse::Error { message: msg }
+            }
+        }
+    }
+
+    async fn apply_config_update(
+        self: &Arc<Self>,
+        mut new_cfg: AppConfig,
+        peer: PeerIdentity,
+    ) -> IpcResponse {
+        if let Err(err) = new_cfg.validate() {
+            return IpcResponse::Error {
+                message: err.to_string(),
+            };
+        }
+
+        let old_cfg = match self.current_config() {
+            Ok(c) => c,
+            Err(err) => {
+                return IpcResponse::Error {
+                    message: err.to_string(),
+                };
+            }
+        };
+
+        // FC-11: clients only ever see redacted BYOK keys; an echoed placeholder means
+        // "keep the stored key". Then apply the stricter cloud endpoint validation.
+        new_cfg.restore_redacted_secrets(&old_cfg);
+        if let Err(err) = CloudReputationClient::validate_config(&new_cfg) {
+            return IpcResponse::Error {
+                message: S8Error::from(err).to_string(),
+            };
+        }
+
+        log_sensitive_config_audit(&old_cfg, &new_cfg, peer);
+
+        // Persist atomically to disk before switching in-memory state.
+        let config_path = self.paths.config_path.clone();
+        let cfg_for_disk = new_cfg.clone();
+        let save_res =
+            tokio::task::spawn_blocking(move || save_config_atomic(&config_path, &cfg_for_disk))
+                .await;
+
+        match save_res {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                return IpcResponse::Error {
+                    message: err.to_string(),
+                };
+            }
+            Err(err) => {
+                return IpcResponse::Error {
+                    message: format!("config persistence task failed: {err}"),
+                };
+            }
+        }
+
+        // FC-11: sync the cloud client first so switching to offline_mode blocks new
+        // lookups immediately (Stage 3.4 also re-checks the snapshot config).
+        self.cloud.apply_config(&new_cfg);
+
+        if let Err(err) = self.scan_engine.update_config(new_cfg.clone()) {
+            return IpcResponse::Error {
+                message: err.to_string(),
+            };
+        }
+
+        match self.config.write() {
+            Ok(mut guard) => {
+                *guard = new_cfg;
+            }
+            Err(_) => {
+                return IpcResponse::Error {
+                    message: "daemon config lock poisoned".to_string(),
+                };
+            }
+        }
+
+        // FC-09: start/stop the real-time shields immediately so the next
+        // `GetStatus` reflects the new state.
+        self.reconcile_shields().await;
+        IpcResponse::Ack
+    }
+}
+
+fn err_outcome(err: S8Error) -> DispatchOutcome {
+    DispatchOutcome {
+        response: IpcResponse::Error {
+            message: err.to_string(),
+        },
+        deferred_scan: None,
+    }
+}
+
+/// Rejects UNC (`\\attacker\share`, `\\?\UNC\...`), device (`\\.\...`), relative,
+/// parent-traversal (`..`), or control-character paths at the daemon IPC boundary so
+/// a privileged `SYSTEM` service can never be coerced into outbound SMB/NTLM auth.
+pub(crate) fn validate_daemon_local_path(path: &std::path::Path) -> Result<(), S8Error> {
+    use std::path::{Component, Prefix};
+
+    let raw = path
+        .to_str()
+        .ok_or_else(|| S8Error::InvalidConfig("IPC path must be valid UTF-8".to_string()))?;
+    if raw.trim().is_empty() {
+        return Err(S8Error::InvalidConfig(
+            "IPC path cannot be empty".to_string(),
+        ));
+    }
+    if raw.chars().any(char::is_control) {
+        return Err(S8Error::InvalidConfig(
+            "IPC path contains control characters".to_string(),
+        ));
+    }
+    if !path.is_absolute() {
+        return Err(S8Error::InvalidConfig(format!(
+            "IPC path must be absolute: {raw}"
+        )));
+    }
+
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => match prefix.kind() {
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => {}
+                _ => {
+                    return Err(S8Error::InvalidConfig(format!(
+                        "network (UNC) and device paths are blocked: {raw}"
+                    )));
+                }
+            },
+            Component::ParentDir => {
+                return Err(S8Error::InvalidConfig(format!(
+                    "parent traversal ('..') is blocked in IPC path: {raw}"
+                )));
+            }
+            Component::RootDir | Component::CurDir | Component::Normal(_) => {}
+        }
+    }
+
+    if raw.starts_with("//") || raw.starts_with(r"\\") {
+        let is_verbatim_disk = raw.len() > 6
+            && raw.starts_with(r"\\?\")
+            && raw.as_bytes().get(5).is_some_and(|b| *b == b':');
+        if !is_verbatim_disk {
+            return Err(S8Error::InvalidConfig(format!(
+                "network (UNC) and device paths are blocked: {raw}"
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+fn log_sensitive_config_audit(old: &AppConfig, new: &AppConfig, peer: PeerIdentity) {
+    if old.realtime_hot_folders_enabled && !new.realtime_hot_folders_enabled {
+        warn!(
+            client_pid = ?peer.pid,
+            "AUDIT: realtime_hot_folders_enabled was DISABLED via IPC"
+        );
+    }
+    if old.canary_shield_enabled && !new.canary_shield_enabled {
+        warn!(
+            client_pid = ?peer.pid,
+            "AUDIT: canary_shield_enabled was DISABLED via IPC"
+        );
+    }
+    if old.offline_mode != new.offline_mode {
+        info!(
+            client_pid = ?peer.pid,
+            old_offline_mode = old.offline_mode,
+            new_offline_mode = new.offline_mode,
+            "AUDIT: offline_mode changed via IPC"
+        );
+    }
+    if old.auto_quarantine_critical != new.auto_quarantine_critical {
+        info!(
+            client_pid = ?peer.pid,
+            old_auto_quarantine = old.auto_quarantine_critical,
+            new_auto_quarantine = new.auto_quarantine_critical,
+            "AUDIT: auto_quarantine_critical changed via IPC"
+        );
+    }
+    if old.cloud_byok.malwarebazaar_api_key != new.cloud_byok.malwarebazaar_api_key {
+        info!(
+            client_pid = ?peer.pid,
+            configured = new.cloud_byok.malwarebazaar_api_key.is_some(),
+            "AUDIT: BYOK MalwareBazaar API key changed via IPC"
+        );
+    }
+    if old.cloud_byok.virustotal_api_key != new.cloud_byok.virustotal_api_key {
+        info!(
+            client_pid = ?peer.pid,
+            configured = new.cloud_byok.virustotal_api_key.is_some(),
+            "AUDIT: BYOK VirusTotal API key changed via IPC"
+        );
+    }
+    if old.cloud_query_scripts != new.cloud_query_scripts {
+        info!(
+            client_pid = ?peer.pid,
+            cloud_query_scripts = new.cloud_query_scripts,
+            "AUDIT: cloud_query_scripts changed via IPC"
+        );
+    }
+    if old.cloud_endpoint_url != new.cloud_endpoint_url
+        || old.update_manifest_url != new.update_manifest_url
+    {
+        warn!(
+            client_pid = ?peer.pid,
+            update_manifest_url = %new.update_manifest_url,
+            cloud_endpoint_url = %new.cloud_endpoint_url,
+            "AUDIT: remote endpoint URLs modified via IPC"
+        );
+    }
+}
+
+fn run_scan_job_blocking(
+    state: &Arc<DaemonState>,
+    job_id: Uuid,
+    targets: &[PathBuf],
+    scan_type: ScanType,
+    cancel_flag: Arc<std::sync::atomic::AtomicBool>,
+) {
+    let mut scan_opts = DirectoryScanOptions {
+        job_id,
+        scan_type,
+        worker_threads: state.scan_worker_threads,
+        cancel_flag: Some(Arc::clone(&cancel_flag)),
+    };
+    if let Some(threads) = state.scan_worker_threads {
+        scan_opts = scan_opts.with_worker_threads(threads);
+    }
+
+    let auto_quarantine_critical = state
+        .current_config()
+        .map(|c| c.auto_quarantine_critical)
+        .unwrap_or(false);
+
+    let last_progress_emit = std::sync::Mutex::new(Instant::now() - PROGRESS_THROTTLE_INTERVAL);
+
+    let outcome = state.scan_engine.scan_paths(targets, scan_opts, |ev| {
+        let is_threat = matches!(
+            ev.report.verdict,
+            ScanVerdict::Malicious { .. } | ScanVerdict::Suspicious { .. }
+        );
+
+        let should_emit_progress = ev.scanned_files <= PROGRESS_UNTHROTTLED_INITIAL_FILES
+            || is_threat
+            || last_progress_emit
+                .lock()
+                .map(|mut last| {
+                    if last.elapsed() >= PROGRESS_THROTTLE_INTERVAL {
+                        *last = Instant::now();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(true);
+
+        if should_emit_progress {
+            state.publish_event(IpcEvent::ScanProgress {
+                job_id: ev.job_id,
+                scanned_files: ev.scanned_files,
+                threats_found: ev.threats_found,
+                current_path: ev.current_path.clone(),
+            });
+        }
+
+        if is_threat {
+            state.publish_event(IpcEvent::ThreatDetected {
+                job_id: Some(ev.job_id),
+                report: ev.report.clone(),
+            });
+
+            if auto_quarantine_critical {
+                if let ScanVerdict::Malicious {
+                    ref threat_name,
+                    severity: ThreatSeverity::Critical,
+                    ..
+                } = ev.report.verdict
+                {
+                    match state.quarantine.quarantine_file(
+                        state.pal.as_ref(),
+                        &ev.report.path,
+                        threat_name,
+                        ThreatSeverity::Critical,
+                    ) {
+                        Ok(entry) => {
+                            info!(
+                                entry_id = %entry.id,
+                                path = %entry.original_path.display(),
+                                threat = %entry.threat_name,
+                                "auto-quarantined critical threat"
+                            );
+                        }
+                        Err(err) => {
+                            warn!(
+                                path = %ev.report.path.display(),
+                                error = %err,
+                                "auto-quarantine of critical threat failed"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    state.jobs.finish_job(job_id);
+
+    match outcome {
+        Ok(done) => {
+            info!(
+                %job_id,
+                scanned_files = done.summary.scanned_files,
+                threats_found = done.summary.threats_found,
+                cancelled = done.summary.cancelled,
+                duration_ms = done.summary.duration_ms,
+                "scan job finished"
+            );
+            state.publish_event(IpcEvent::ScanCompleted {
+                summary: done.summary,
+            });
+        }
+        Err(err) => {
+            error!(%job_id, error = %err, "scan job aborted with engine error");
+            state.publish_event(IpcEvent::ScanCompleted {
+                summary: ScanSummary {
+                    job_id,
+                    scan_type,
+                    scanned_files: 0,
+                    threats_found: 0,
+                    suspicious_found: 0,
+                    skipped_files: 0,
+                    errors: 1,
+                    duration_ms: 0,
+                    cancelled: cancel_flag.load(Ordering::Acquire),
+                    completed_at: Utc::now(),
+                },
+            });
+        }
+    }
+}
+
+fn compile_initial_yara(extra_sources: &[(String, String)]) -> Result<YaraEngine, S8Error> {
+    if extra_sources.is_empty() {
+        return YaraEngine::with_builtin_rules();
+    }
+    let mut sources: Vec<YaraRuleSource<'_>> = BUILTIN_YARA_RULES.to_vec();
+    for (origin, src) in extra_sources {
+        sources.push(YaraRuleSource::new(origin.as_str(), src.as_str()));
+    }
+    let report = YaraEngine::from_sources_isolated(&sources)?;
+    Ok(report.engine)
+}
+
+fn sync_local_exclusions_into_store(vault: &QuarantineVault, store: &SignatureHashStore) {
+    let Ok(exclusions) = vault.list_local_exclusions() else {
+        return;
+    };
+    if exclusions.is_empty() {
+        return;
+    }
+    let digests: Vec<[u8; 32]> = exclusions
+        .iter()
+        .filter_map(|item| decode_hex(&item.sha256).ok())
+        .collect();
+    if digests.is_empty() {
+        return;
+    }
+    match store.add_killswitch_hashes(digests) {
+        Ok(count) => debug!(
+            count,
+            "synced local quarantine exclusions into signature store"
+        ),
+        Err(err) => warn!(error = %err, "failed to sync local exclusions into signature store"),
+    }
+}
+
+#[cfg(windows)]
+fn default_platform() -> Arc<dyn PlatformSecurity> {
+    Arc::new(s8guard_pal_win::WindowsPlatform::new())
+}
+
+#[cfg(not(windows))]
+fn default_platform() -> Arc<dyn PlatformSecurity> {
+    Arc::new(s8guard_pal::StdTestPlatform::default())
+}

@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MPL-2.0
+// Thin typed wrappers around the Tauri commands exposed by ui/src-tauri.
+// All daemon traffic goes Rust bridge -> local Named Pipe; the webview never
+// touches the network or filesystem directly.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  AppConfig,
+  ConnectionState,
+  DaemonStatus,
+  IpcEvent,
+  LaunchInfo,
+  LaunchOutcome,
+  QuarantineEntry,
+  ScanType,
+  UiError,
+  UpdateOutcome,
+} from "./types";
+
+export const EVENT_DAEMON = "s8guard://daemon-event";
+export const EVENT_CONNECTION = "s8guard://connection";
+export const EVENT_TRAY_ACTION = "s8guard://tray-action";
+
+/** Normalises anything thrown by `invoke` into a structured UiError. */
+export function toUiError(err: unknown): UiError {
+  if (err && typeof err === "object" && "kind" in err && "message" in err) {
+    const e = err as { kind: unknown; message: unknown };
+    return { kind: String(e.kind) as UiError["kind"], message: String(e.message) };
+  }
+  if (typeof err === "string") return { kind: "Protocol", message: err };
+  if (err instanceof Error) return { kind: "Protocol", message: err.message };
+  return { kind: "Protocol", message: "unknown error" };
+}
+
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (err) {
+    throw toUiError(err);
+  }
+}
+
+export const api = {
+  connectionState: () => call<ConnectionState>("connection_state"),
+  getStatus: () => call<DaemonStatus>("get_status"),
+  getConfig: () => call<AppConfig>("get_config"),
+  updateConfig: (config: AppConfig) => call<AppConfig>("update_config", { config }),
+  startScan: (scanType: ScanType, paths: string[] = []) =>
+    call<string>("start_scan", { scanType, paths }),
+  cancelScan: (jobId: string) => call<boolean>("cancel_scan", { jobId }),
+  listQuarantine: () => call<QuarantineEntry[]>("list_quarantine"),
+  quarantineFile: (path: string, threatName: string) =>
+    call<QuarantineEntry>("quarantine_file", { path, threatName }),
+  restoreQuarantine: (id: string) => call<string>("restore_quarantine", { id }),
+  deleteQuarantine: (id: string) => call<void>("delete_quarantine", { id }),
+  checkAndApplyUpdates: () => call<UpdateOutcome>("check_and_apply_updates"),
+  applyOfflineUpdate: (bundleDir: string) =>
+    call<UpdateOutcome>("apply_offline_update", { bundleDir }),
+  daemonLaunchInfo: () => call<LaunchInfo>("daemon_launch_info"),
+  launchDaemon: () => call<LaunchOutcome>("launch_daemon"),
+};
+
+export function onDaemonEvent(cb: (ev: IpcEvent) => void): Promise<UnlistenFn> {
+  return listen<IpcEvent>(EVENT_DAEMON, (e) => cb(e.payload));
+}
+
+export function onConnection(cb: (s: ConnectionState) => void): Promise<UnlistenFn> {
+  return listen<ConnectionState>(EVENT_CONNECTION, (e) => cb(e.payload));
+}
+
+export function onTrayAction(cb: (action: string) => void): Promise<UnlistenFn> {
+  return listen<string>(EVENT_TRAY_ACTION, (e) => cb(e.payload));
+}
+
+/** `true` when running inside the Tauri webview (vs. a plain browser preview). */
+export function isTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}

@@ -1,0 +1,308 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Studio0808 Guard — automated signature factory (FC-12).
+#
+# Every 6 hours (and on demand):
+#   abuse.ch MalwareBazaar + ThreatFox + rules/curated_hashes.txt (+ previous release)
+#   -> s8guard-cli sig aggregate   (drops the 0-byte SHA-256, allowlist, benign corpus)
+#   -> s8guard-cli sig pack        (Ed25519 signature, rules/core/*.yar, Kill-Switch)
+#   -> s8guard-cli update --from-dir (verified with the pinned public key)
+#   -> false-positive gate         (notepad.exe & system files must stay clean)
+#   -> publish                     (GitHub Release `sigdb-v<version>`, GitHub Pages, optional R2)
+#
+# Repository configuration:
+#   secrets.S8GUARD_SIGNING_KEY_HEX   Ed25519 private key (contents of the .sec file).
+#                                     Absent (e.g. forks) => ephemeral-key dry run,
+#                                     nothing is published.
+#   vars.S8GUARD_SIGNING_PUBKEY_HEX   Matching public key; must equal the clients'
+#                                     OFFICIAL_VERIFYING_KEY_HEX. Unset => verify
+#                                     against the key built into s8guard-cli.
+#   secrets.ABUSECH_AUTH_KEY          Optional abuse.ch Auth-Key header.
+#   vars.S8GUARD_BUNDLE_URL_BASE      Optional base URL written into manifest.json.
+#   vars.S8GUARD_R2_BUCKET + secrets.R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY /
+#   R2_ENDPOINT                       Optional Cloudflare R2 mirror.
+#
+# Security: least-privilege `contents: read` everywhere except the publish job
+# (`contents: write`); no untrusted `${{ github.event.* }}` reaches a `run:`
+# script — every dynamic value is passed through `env:` and validated.
+
+name: Signature Factory
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the signed bundle (requires the signing-key secret)"
+        type: boolean
+        default: true
+      offline_fixture:
+        description: "Use the deterministic offline fixtures instead of live feeds (never published)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signature-factory
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Aggregate · sign · verify · 0-FP gate
+    runs-on: windows-latest
+    timeout-minutes: 75
+    outputs:
+      db_version: ${{ steps.factory.outputs.db_version }}
+      signed: ${{ steps.key.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (rustup)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-sigfactory-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-sigfactory-
+
+      - name: Build s8guard-cli (release)
+        run: cargo build --release --locked -p s8guard-cli
+
+      - name: Offline acceptance chain (fixtures, ephemeral key)
+        run: ./scripts/verify_signature_pipeline.ps1 -SkipBuild
+
+      - name: Prepare signing key
+        id: key
+        env:
+          SIGNING_KEY_HEX: ${{ secrets.S8GUARD_SIGNING_KEY_HEX }}
+          OFFLINE_FIXTURE: ${{ inputs.offline_fixture && 'true' || 'false' }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_KEY_HEX) -or $env:OFFLINE_FIXTURE -eq 'true') {
+            Write-Host "::warning::No signing key (or fixture run): building an UNPUBLISHED dry run with an ephemeral key."
+            "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "path=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          $keyHex = $env:SIGNING_KEY_HEX.Trim()
+          if ($keyHex -notmatch '^[0-9a-fA-F]{64}$') { throw "S8GUARD_SIGNING_KEY_HEX must be 64 hex characters." }
+          $dir = Join-Path $env:RUNNER_TEMP 's8guard-keys'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $path = Join-Path $dir 'signing.sec'
+          [System.IO.File]::WriteAllText($path, $keyHex)
+          "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "path=$path" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Fetch previous published hash list (carry-forward)
+        id: prev
+        if: ${{ !inputs.offline_fixture }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'previous'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $tag = gh release list --limit 100 --exclude-drafts --json tagName --jq '[.[].tagName | select(startswith("sigdb-v"))][0] // ""'
+          if ($LASTEXITCODE -ne 0) { $tag = '' }
+          if ($tag -and $tag -match '^sigdb-v[0-9]{10,14}$') {
+            gh release download $tag --pattern aggregated_hashes.txt --dir $dest --clobber
+            if ($LASTEXITCODE -eq 0) {
+              "path=$(Join-Path $dest 'aggregated_hashes.txt')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              Write-Host "Carrying forward hashes from $tag"
+              exit 0
+            }
+          }
+          Write-Host "No previous signature release found; starting from the live feeds only."
+          "path=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Run signature factory
+        id: factory
+        env:
+          ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+          SIGNING_KEY_PATH: ${{ steps.key.outputs.path }}
+          PINNED_PUBKEY: ${{ vars.S8GUARD_SIGNING_PUBKEY_HEX }}
+          BUNDLE_URL_BASE: ${{ vars.S8GUARD_BUNDLE_URL_BASE }}
+          PREVIOUS_HASHES: ${{ steps.prev.outputs.path }}
+          OFFLINE_FIXTURE: ${{ inputs.offline_fixture && 'true' || 'false' }}
+        run: |
+          $params = @{ OutDir = 'dist/signatures'; SkipBuild = $true; MinEntries = 100 }
+          if ($env:OFFLINE_FIXTURE -eq 'true') {
+            $params.OfflineFixture = 'scripts/fixtures/threat-feeds'
+            $params.MinEntries = 1
+          }
+          if ($env:SIGNING_KEY_PATH) {
+            $params.SigningKey = $env:SIGNING_KEY_PATH
+            if ($env:PINNED_PUBKEY) {
+              if ($env:PINNED_PUBKEY.Trim() -notmatch '^[0-9a-fA-F]{64}$') { throw "S8GUARD_SIGNING_PUBKEY_HEX must be 64 hex characters." }
+              $params.PublicKey = $env:PINNED_PUBKEY.Trim()
+            }
+          }
+          if ($env:BUNDLE_URL_BASE) {
+            if ($env:BUNDLE_URL_BASE -notmatch '^https://[A-Za-z0-9.\-]+(/[A-Za-z0-9._~\-/]*)?$') { throw "S8GUARD_BUNDLE_URL_BASE must be a plain https:// URL." }
+            $params.BundleUrlBase = $env:BUNDLE_URL_BASE.TrimEnd('/')
+          }
+          if ($env:PREVIOUS_HASHES) { $params.PreviousHashes = $env:PREVIOUS_HASHES }
+          ./scripts/build_signatures.ps1 @params
+          $summary = Get-Content -LiteralPath dist/signatures/factory-summary.json -Raw | ConvertFrom-Json
+          "db_version=$($summary.db_version)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: "False-positive gate: notepad.exe must stay clean"
+        run: |
+          $notepad = Join-Path $env:SystemRoot 'System32\notepad.exe'
+          $raw = & target/release/s8guard-cli.exe --data-dir dist/signatures/verify-data scan $notepad --offline --json
+          if ($LASTEXITCODE -ne 0) { throw "scan failed" }
+          $verdict = ($raw -join "`n" | ConvertFrom-Json).report.verdict
+          $name = if ($verdict -is [string]) { $verdict } else { @($verdict.PSObject.Properties.Name) -join ',' }
+          Write-Host "notepad.exe => $name"
+          if ($name -match 'Malicious|Suspicious') { throw "FALSE POSITIVE on notepad.exe — refusing to publish." }
+
+      - name: Remove signing key from runner
+        if: always()
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 's8guard-keys'
+          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signature-bundle
+          path: |
+            dist/signatures/bundle/
+            dist/signatures/aggregate-report.json
+            dist/signatures/factory-summary.json
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish signed bundle
+    needs: build
+    if: ${{ needs.build.outputs.signed == 'true' && (github.event_name == 'schedule' || inputs.publish) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    environment: signature-release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signature-bundle
+          path: artifact
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DB_VERSION: ${{ needs.build.outputs.db_version }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$DB_VERSION" =~ ^[0-9]{10,14}$ ]] || { echo "::error::invalid db_version"; exit 1; }
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::invalid commit sha"; exit 1; }
+          cd artifact/bundle
+          shopt -s nullglob
+          bundles=(s8db-v*.bundle.zst)
+          [[ ${#bundles[@]} -eq 1 ]] || { echo "::error::expected exactly one bundle"; exit 1; }
+          sha256sum "${bundles[0]}" manifest.json manifest.json.sig aggregated_hashes.txt > SHA256SUMS.txt
+          {
+            echo "Automated Studio0808 Guard signature database \`${DB_VERSION}\`."
+            echo
+            echo "- Ed25519-signed \`manifest.json\` (+ \`.sig\`) and Zstandard bundle"
+            echo "- Passed the 0-byte / allowlist / benign-corpus filters and the notepad.exe false-positive gate"
+            echo
+            echo "Offline install: download all files into one folder, then run"
+            echo "\`s8guard-cli update --from-dir <folder>\`."
+          } > ../release-notes.md
+          gh release create "sigdb-v${DB_VERSION}" \
+            --target "$TARGET_SHA" \
+            --title "Signature DB ${DB_VERSION}" \
+            --notes-file ../release-notes.md \
+            --latest=false \
+            "${bundles[0]}" manifest.json manifest.json.sig aggregated_hashes.txt SHA256SUMS.txt
+
+      - name: Mirror to Cloudflare R2 (optional)
+        if: ${{ vars.S8GUARD_R2_BUCKET != '' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.S8GUARD_R2_BUCKET }}
+        run: |
+          set -euo pipefail
+          [[ "$R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,62}$ ]] || { echo "::error::invalid R2 bucket name"; exit 1; }
+          cd artifact/bundle
+          # Bundle first, then signature, then manifest: a client never sees a
+          # manifest whose bundle is missing (a transient sig/manifest mismatch
+          # fails Ed25519 verification closed and is retried later).
+          aws s3 cp s8db-v*.bundle.zst "s3://${R2_BUCKET}/guard/" --endpoint-url "$R2_ENDPOINT"
+          aws s3 cp manifest.json.sig "s3://${R2_BUCKET}/guard/manifest.json.sig" --endpoint-url "$R2_ENDPOINT"
+          aws s3 cp manifest.json "s3://${R2_BUCKET}/guard/manifest.json" --endpoint-url "$R2_ENDPOINT"
+
+  deploy-pages:
+    name: Deploy manifest & bundle to GitHub Pages
+    needs: [build, publish]
+    if: ${{ needs.build.outputs.signed == 'true' && (github.event_name == 'schedule' || inputs.publish) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signature-bundle
+          path: artifact
+
+      - name: Stage static GitHub Pages directory (atomic manifest + sig + bundle)
+        env:
+          DB_VERSION: ${{ needs.build.outputs.db_version }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$DB_VERSION" =~ ^[0-9]{10,14}$ ]] || { echo "::error::invalid db_version"; exit 1; }
+          mkdir -p pages/guard
+          shopt -s nullglob
+          bundles=(artifact/bundle/s8db-v*.bundle.zst)
+          [[ ${#bundles[@]} -eq 1 ]] || { echo "::error::expected exactly one bundle"; exit 1; }
+          cp "${bundles[0]}" artifact/bundle/manifest.json artifact/bundle/manifest.json.sig pages/guard/
+          touch pages/.nojekyll
+          cat > pages/index.html <<EOF
+          <!doctype html>
+          <html lang="zh-Hant">
+          <head><meta charset="utf-8"><title>Studio0808 Guard Signature Updates</title></head>
+          <body style="font-family:system-ui,sans-serif;max-width:680px;margin:3rem auto;padding:0 1rem;line-height:1.6">
+            <h1>Studio0808 Guard — Signed Signature Updates</h1>
+            <p>Latest Ed25519-signed signature database version: <code>${DB_VERSION}</code></p>
+            <ul>
+              <li><a href="./guard/manifest.json">guard/manifest.json</a></li>
+              <li><a href="./guard/manifest.json.sig">guard/manifest.json.sig</a></li>
+              <li><a href="https://github.com/${GH_REPO}">GitHub Repository &amp; Releases</a></li>
+            </ul>
+          </body>
+          </html>
+          EOF
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Least-privilege capability for the Studio0808 Guard main window: event listening (daemon push events, drag & drop), native open-file/folder dialogs and the s8guard IPC bridge commands only. No shell, fs, http or opener access.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "dialog:allow-open",
+    "allow-connection-state",
+    "allow-get-status",
+    "allow-get-config",
+    "allow-update-config",
+    "allow-start-scan",
+    "allow-cancel-scan",
+    "allow-list-quarantine",
+    "allow-quarantine-file",
+    "allow-restore-quarantine",
+    "allow-delete-quarantine",
+    "allow-check-and-apply-updates",
+    "allow-apply-offline-update",
+    "allow-daemon-launch-info",
+    "allow-launch-daemon"
+  ]
+}

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MPL-2.0
+# Studio0808 Guard edge reputation Worker (Cloudflare Workers free tier).
+name = "s8guard-cloud-worker"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# Workers + KV free tier: no paid features required.
+[vars]
+# Matches the default client endpoint https://api.studio0808.dev/guard/v1/reputation
+ROUTE_PREFIX = "/guard"
+RATE_LIMIT_PER_MINUTE = "120"
+
+# Create with:  wrangler kv namespace create KILLSWITCH_WHITELIST
+#               wrangler kv namespace create MALICIOUS_IOCS
+# Key = lowercase 64-hex SHA-256. MALICIOUS_IOCS value = {"threat_name":"...","severity":"high"}.
+[[kv_namespaces]]
+binding = "KILLSWITCH_WHITELIST"
+id = "REPLACE_WITH_KILLSWITCH_NAMESPACE_ID"
+
+[[kv_namespaces]]
+binding = "MALICIOUS_IOCS"
+id = "REPLACE_WITH_MALICIOUS_IOCS_NAMESPACE_ID"
+
+# Admin bearer token (>= 32 chars) is a secret, never a [vars] entry:
+#   wrangler secret put ADMIN_TOKEN

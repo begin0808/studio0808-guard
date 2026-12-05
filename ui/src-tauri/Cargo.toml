@@ -1,0 +1,52 @@
+[package]
+name = "s8guard-ui"
+description = "Studio0808 Guard dual-persona desktop dashboard (Tauri v2 bridge, standard user privileges)"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+authors = ["Studio0808 Contributors"]
+publish = false
+default-run = "s8guard-ui"
+
+# Standalone Cargo workspace: keeps the heavy Tauri/WebView2 dependency tree out
+# of the root `cargo test --workspace` run (the root manifest also lists
+# `ui/src-tauri` under `[workspace] exclude`).
+[workspace]
+
+[lib]
+name = "s8guard_ui_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "s8guard-ui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# L0 contract layer only — never s8guard-core / yara-x / s8guard-updater (ARCHITECTURE.md §2).
+s8guard-types = { path = "../../crates/s8guard-types" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "sync", "time"] }
+uuid = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+
+[features]
+# Enabled by `tauri build` to serve the bundled frontend via the custom protocol.
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
