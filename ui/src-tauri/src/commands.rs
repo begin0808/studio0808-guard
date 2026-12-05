@@ -18,6 +18,26 @@ use crate::validation::{
     parse_uuid, validate_local_path, validate_scan_targets, validate_threat_name,
 };
 
+/// Holds an optional local path passed via `--scan <path>` when the primary UI
+/// process was launched directly from Windows Explorer's right-click menu.
+#[derive(Clone, Default)]
+pub struct PendingScanState {
+    path: Arc<Mutex<Option<String>>>,
+}
+
+impl PendingScanState {
+    #[must_use]
+    pub fn with_initial(path: Option<String>) -> Self {
+        Self {
+            path: Arc::new(Mutex::new(path)),
+        }
+    }
+
+    fn take(&self) -> Option<String> {
+        self.path.lock().ok().and_then(|mut g| g.take())
+    }
+}
+
 /// Tracks the background daemon process launched by this UI (if any).
 #[derive(Clone, Default)]
 pub struct LauncherState {
@@ -68,6 +88,15 @@ pub struct UpdateOutcome {
     pub updated: bool,
     pub current_db_version: u64,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateOutcome {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_url: String,
 }
 
 fn unexpected(expected: &str, actual: &IpcResponse) -> UiError {
@@ -275,6 +304,61 @@ pub async fn apply_offline_update(
         )
         .await?;
     into_update_outcome(&resp)
+}
+
+#[tauri::command]
+pub fn take_pending_scan(pending: State<'_, PendingScanState>) -> Option<String> {
+    pending.take()
+}
+
+/// Checks GitHub Releases (through `s8guard-daemon`, strictly honouring
+/// `offline_mode`) for a newer desktop installer release.
+#[tauri::command]
+pub async fn check_app_update(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<AppUpdateOutcome> {
+    match bridge.request(&app, IpcRequest::CheckAppUpdate).await? {
+        IpcResponse::AppUpdateInfo {
+            current_version,
+            latest_version,
+            update_available,
+            release_url,
+        } => Ok(AppUpdateOutcome {
+            current_version,
+            latest_version,
+            update_available,
+            release_url,
+        }),
+        other => Err(unexpected("AppUpdateInfo", &other)),
+    }
+}
+
+/// Opens the official GitHub Releases page in the default browser after
+/// verifying the URL strictly matches the Studio0808 Guard releases prefix.
+#[tauri::command]
+pub fn open_release_url(url: String) -> UiResult<()> {
+    const ALLOWED_PREFIX: &str = "https://github.com/begin0808/studio0808-guard/releases";
+    let trimmed = url.trim();
+    if !trimmed.starts_with(ALLOWED_PREFIX)
+        || trimmed.len() > 256
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&b))
+    {
+        return Err(UiError::InvalidInput(
+            "only official Studio0808 Guard release URLs may be opened".to_string(),
+        ));
+    }
+
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|err| UiError::Launch(format!("failed to open browser: {err}")))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

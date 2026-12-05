@@ -129,6 +129,7 @@ mod tests {
                 active_scan_jobs: 1,
                 realtime_shield_active: false,
                 canary_shield_active: false,
+                usb_shield_active: false,
                 uptime_seconds: 42,
             }),
             IpcResponse::ScanStarted { job_id: id },

@@ -335,6 +335,10 @@ fn core_rules_stay_silent_on_benign_look_alikes() {
             "unsigned PE with only debugger-style APIs (no section unmapping)",
             build_unsigned_pe64(b"CreateProcessW\0WriteProcessMemory\0SetThreadContext\0ResumeThread\0"),
         ),
+        (
+            "legitimate USB software disc autorun.inf launching Setup.exe",
+            b"[autorun]\r\nopen=Setup.exe\r\nicon=Setup.exe,0\r\nlabel=MyDriverDisc\r\n".to_vec(),
+        ),
         ("0-byte empty file", Vec::new()),
     ];
 
@@ -342,4 +346,25 @@ fn core_rules_stay_silent_on_benign_look_alikes() {
         let hits = matched_rules(&engine, &data);
         assert!(hits.is_empty(), "false positive on {label}: {hits:?}");
     }
+}
+
+#[test]
+fn core_usb_rules_detect_malicious_autorun_and_shortcut_worm() {
+    let files = load_core_rule_files();
+    let engine = engine_builtin_plus_core(&files);
+
+    let autorun = b"[autorun]\r\nshellexecute=wscript.exe RECYCLER\\drive.vbs\r\n";
+    let hits = matched_rules(&engine, autorun);
+    assert!(
+        hits.iter()
+            .any(|r| r == "S8C_USB_Autorun_Suspicious_Launch"),
+        "expected S8C_USB_Autorun_Suspicious_Launch hit, got {hits:?}"
+    );
+
+    let worm_script = b"For Each d In fso.Drives\r\nIf d.DriveType = 1 Then\r\n  shell.Run \"attrib +h +s \" & f\r\n  Set lnk = shell.CreateShortcut(p)\r\nEnd If\r\nNext\r\n";
+    let hits = matched_rules(&engine, worm_script);
+    assert!(
+        hits.iter().any(|r| r == "S8C_USB_Shortcut_Worm_Script"),
+        "expected S8C_USB_Shortcut_Worm_Script hit, got {hits:?}"
+    );
 }

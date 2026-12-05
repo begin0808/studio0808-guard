@@ -54,6 +54,8 @@ mod authenticode;
 #[cfg(windows)]
 pub mod dir_watch;
 #[cfg(windows)]
+pub mod drives;
+#[cfg(windows)]
 mod fs_guard;
 #[cfg(windows)]
 pub mod known_folders;
@@ -81,6 +83,8 @@ pub use acl_pipe::{
 };
 #[cfg(windows)]
 pub use dir_watch::{DirChange, DirChangeKind, DirectoryWatcher, WatchBatch, WatchFilter};
+#[cfg(windows)]
+pub use drives::list_removable_drives;
 #[cfg(windows)]
 pub use known_folders::{known_folder_path, KnownFolder};
 #[cfg(windows)]

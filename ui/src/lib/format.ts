@@ -156,6 +156,83 @@ export function localizeDaemonMessage(raw: string, lang: "zh-TW" | "en"): string
   return s;
 }
 
+/** Localizes ShieldAlert payloads (including UsbShield auto-scan alerts). */
+export function localizeShieldAlert(
+  shieldType: string,
+  path: string,
+  actionTaken: string,
+  lang: "zh-TW" | "en",
+): { text: string; tone: "ok" | "warn" | "danger" | "info" } {
+  const cleanPath = safeDisplay(path);
+  if (shieldType === "UsbShield") {
+    if (actionTaken === "usb_inserted_scanning") {
+      return {
+        text:
+          lang === "zh-TW"
+            ? `偵測到隨身碟插入（${cleanPath}），正在自動掃描可疑檔案…`
+            : `Removable USB drive inserted (${cleanPath}) — scanning automatically…`,
+        tone: "info",
+      };
+    }
+    let m = /^usb_scan_clean:(\d+)$/.exec(actionTaken);
+    if (m) {
+      return {
+        text:
+          lang === "zh-TW"
+            ? `隨身碟安全檢查完成（${cleanPath}）：已掃描 ${Number(m[1]).toLocaleString()} 個檔案，未發現威脅`
+            : `USB drive clean (${cleanPath}): ${Number(m[1]).toLocaleString()} files scanned`,
+        tone: "ok",
+      };
+    }
+    m = /^usb_scan_threats:(\d+):(\d+)$/.exec(actionTaken);
+    if (m) {
+      return {
+        text:
+          lang === "zh-TW"
+            ? `隨身碟（${cleanPath}）掃描完成：在 ${Number(m[2]).toLocaleString()} 個檔案中發現 ${m[1]} 個威脅！`
+            : `USB drive (${cleanPath}) scan found ${m[1]} threat(s) across ${Number(m[2]).toLocaleString()} files!`,
+        tone: "danger",
+      };
+    }
+    m = /^usb_threat_quarantined:(.+)$/.exec(actionTaken);
+    if (m) {
+      return {
+        text:
+          lang === "zh-TW"
+            ? `隨身碟防護已自動隔離威脅「${m[1]}」：${cleanPath}`
+            : `USB shield quarantined "${m[1]}": ${cleanPath}`,
+        tone: "danger",
+      };
+    }
+    m = /^usb_(?:threat|suspicious)_detected:(.+)$/.exec(actionTaken);
+    if (m) {
+      return {
+        text:
+          lang === "zh-TW"
+            ? `隨身碟偵測到威脅「${m[1]}」：${cleanPath}`
+            : `USB shield detected "${m[1]}": ${cleanPath}`,
+        tone: "danger",
+      };
+    }
+  }
+
+  const shieldLabel =
+    lang === "zh-TW"
+      ? shieldType === "HotFolderShield"
+        ? "熱區即時監控"
+        : shieldType === "CanaryShield"
+          ? "勒索誘餌護盾"
+          : shieldType === "BehaviorShield"
+            ? "行為護盾"
+            : shieldType
+      : shieldType;
+
+  return {
+    text: `${shieldLabel}：${cleanPath} → ${actionTaken}`,
+    tone: "danger",
+  };
+}
+
 export type VerdictClass = "malicious" | "suspicious" | "clean" | "skipped" | "error";
 
 export function verdictKind(v: ScanVerdict): string {

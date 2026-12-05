@@ -14,11 +14,12 @@ import {
   type ReactNode,
 } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, isTauri, onConnection, onDaemonEvent, onTrayAction, toUiError } from "../lib/ipc";
+import { api, isTauri, onConnection, onDaemonEvent, onScanRequest, onTrayAction, toUiError } from "../lib/ipc";
 import { translate, type DictKey, type Lang } from "../lib/i18n";
-import { fileName, localizeDaemonMessage, safeDisplay, threatName, verdictClass } from "../lib/format";
+import { localizeDaemonMessage, localizeShieldAlert, safeDisplay, threatName, verdictClass } from "../lib/format";
 import type {
   AppConfig,
+  AppUpdateOutcome,
   DaemonStatus,
   FileScanReport,
   IpcEvent,
@@ -94,6 +95,8 @@ interface GuardState {
   lastUpdateCheck: number | null;
   updating: boolean;
   importing: boolean;
+  appUpdate: AppUpdateOutcome | null;
+  checkingAppUpdate: boolean;
   launching: boolean;
   launchInfo: LaunchInfo | null;
   toasts: Toast[];
@@ -119,6 +122,8 @@ interface GuardActions {
   deleteEntry: (id: string) => Promise<boolean>;
   checkUpdates: () => Promise<void>;
   importOfflineBundle: () => Promise<void>;
+  checkAppUpdate: (silent?: boolean) => Promise<void>;
+  openReleaseUrl: (url: string) => Promise<void>;
   launchDaemon: () => Promise<void>;
   toast: (tone: ToastTone, text: string) => void;
   dismissToast: (id: number) => void;
@@ -187,6 +192,8 @@ export function GuardProvider({ children }: { children: ReactNode }) {
   const [eventLog, setEventLog] = useState<EventLogEntry[]>([]);
   const [updating, setUpdating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateOutcome | null>(null);
+  const [checkingAppUpdate, setCheckingAppUpdate] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchInfo, setLaunchInfo] = useState<LaunchInfo | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -394,8 +401,18 @@ export function GuardProvider({ children }: { children: ReactNode }) {
         if (!u.in_progress) void refreshStatus();
       } else if ("ShieldAlert" in ev) {
         const a = ev.ShieldAlert;
-        pushEvent("ShieldAlert", `${a.shield_type}：${safeDisplay(a.path)} → ${a.action_taken}`, "danger");
-        toast("warn", `${a.shield_type}：${fileName(safeDisplay(a.path))} → ${a.action_taken}`);
+        const localized = localizeShieldAlert(a.shield_type, a.path, a.action_taken, langRef.current);
+        pushEvent("ShieldAlert", localized.text, localized.tone);
+        toast(
+          localized.tone === "ok"
+            ? "success"
+            : localized.tone === "info"
+              ? "info"
+              : localized.tone === "danger"
+                ? "error"
+                : "warn",
+          localized.text,
+        );
       }
     },
     [pushEvent, pushUpdateLog, refreshQuarantine, refreshStatus, toast],
@@ -695,6 +712,42 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     }
   }, [importing, pushUpdateLog, toast, toastError, refreshStatus]);
 
+  const checkAppUpdate = useCallback(
+    async (silent = false) => {
+      if (checkingAppUpdate) return;
+      if (configRef.current?.offline_mode) {
+        if (!silent) toast("info", tNow("onlineDisabledOffline"));
+        return;
+      }
+      setCheckingAppUpdate(true);
+      try {
+        const info = await api.checkAppUpdate();
+        setAppUpdate(info);
+        if (info.updateAvailable) {
+          toast("info", tNow("appUpdateAvailable", { latest: info.latestVersion, current: info.currentVersion }));
+        } else if (!silent) {
+          toast("success", tNow("appUpdateUpToDate", { ver: info.currentVersion }));
+        }
+      } catch (err) {
+        if (!silent) toastError(err);
+      } finally {
+        setCheckingAppUpdate(false);
+      }
+    },
+    [checkingAppUpdate, toast, toastError],
+  );
+
+  const openReleaseUrl = useCallback(
+    async (url: string) => {
+      try {
+        await api.openReleaseUrl(url);
+      } catch (err) {
+        toastError(err);
+      }
+    },
+    [toastError],
+  );
+
   const launchDaemon = useCallback(async () => {
     if (launching) return;
     setLaunching(true);
@@ -722,19 +775,48 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Tray quick actions (window is shown by the Rust side first).
+  // Tray quick actions + Windows Explorer right-click scan requests.
   const startScanRef = useRef(startScan);
   startScanRef.current = startScan;
   const checkUpdatesRef = useRef(checkUpdates);
   checkUpdatesRef.current = checkUpdates;
+  const checkAppUpdateRef = useRef(checkAppUpdate);
+  checkAppUpdateRef.current = checkAppUpdate;
+  const appUpdateCheckedRef = useRef(false);
+
   useEffect(() => {
     if (!tauri) return;
-    const un = onTrayAction((action) => {
+    const unTray = onTrayAction((action) => {
       if (action === "quick-scan") void startScanRef.current("Quick");
       else if (action === "check-update") void checkUpdatesRef.current();
     });
-    return () => void un.then((f) => f()).catch(() => undefined);
+    const unScan = onScanRequest((path) => {
+      if (path) void startScanRef.current("Custom", [path]);
+    });
+    return () => {
+      void unTray.then((f) => f()).catch(() => undefined);
+      void unScan.then((f) => f()).catch(() => undefined);
+    };
   }, [tauri]);
+
+  // Execute any `--scan <path>` queued from a fresh Explorer right-click launch once connected,
+  // and run a single quiet app-update check (strictly skipped in offline_mode).
+  useEffect(() => {
+    if (!tauri || !connected) return;
+    void api
+      .takePendingScan()
+      .then((pendingPath) => {
+        if (pendingPath) void startScanRef.current("Custom", [pendingPath]);
+      })
+      .catch(() => undefined);
+
+    if (!appUpdateCheckedRef.current && config && !config.offline_mode) {
+      appUpdateCheckedRef.current = true;
+      const timer = window.setTimeout(() => void checkAppUpdateRef.current(true), 3500);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [tauri, connected, config]);
 
   const activeJob = jobs.length > 0 ? jobs[jobs.length - 1]! : null;
   const pendingThreats = useMemo(() => threats.filter((x) => x.status === "pending"), [threats]);
@@ -756,6 +838,8 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     lastUpdateCheck,
     updating,
     importing,
+    appUpdate,
+    checkingAppUpdate,
     launching,
     launchInfo,
     toasts,
@@ -781,6 +865,8 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     deleteEntry,
     checkUpdates,
     importOfflineBundle,
+    checkAppUpdate,
+    openReleaseUrl,
     launchDaemon,
     toast,
     dismissToast,

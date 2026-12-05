@@ -19,6 +19,9 @@
     "allow-delete-quarantine",
     "allow-check-and-apply-updates",
     "allow-apply-offline-update",
+    "allow-check-app-update",
+    "allow-open-release-url",
+    "allow-take-pending-scan",
     "allow-daemon-launch-info",
     "allow-launch-daemon"
   ]

@@ -26,19 +26,23 @@ use std::time::Duration;
 use tauri::WindowEvent;
 
 use crate::bridge::Bridge;
-use crate::commands::LauncherState;
+use crate::commands::{LauncherState, PendingScanState};
 use crate::daemon_launcher::LAUNCH_READY_TIMEOUT;
 use crate::ipc_client::DEFAULT_IPC_ENDPOINT;
-use crate::single_instance::{acquire_or_focus_existing, AcquireOutcome};
+use crate::single_instance::{acquire_or_focus_existing, extract_cli_scan_path, AcquireOutcome};
 
 /// Builds and runs the Tauri application.
 pub fn run() -> ExitCode {
+    let initial_scan_path = extract_cli_scan_path();
+
     // Prevent duplicate UI windows / tray icons: if an instance is already
-    // running (including hidden in the system tray), focus it and exit cleanly.
+    // running (including hidden in the system tray), focus it (and forward any
+    // `--scan <path>` Explorer context-menu target) then exit cleanly.
     // Executed inside Tauri's Tokio runtime so the Named Pipe server binds to
     // the same reactor that `.setup()` spawns the wake listener on.
-    let instance_guard = match tauri::async_runtime::block_on(async { acquire_or_focus_existing() })
-    {
+    let instance_guard = match tauri::async_runtime::block_on(async {
+        acquire_or_focus_existing(initial_scan_path.as_deref())
+    }) {
         AcquireOutcome::Primary(guard) => guard,
         AcquireOutcome::AlreadyRunning => return ExitCode::SUCCESS,
     };
@@ -48,11 +52,13 @@ pub fn run() -> ExitCode {
     let autostart_bridge = bridge.clone();
     let launcher = LauncherState::default();
     let autostart_launcher = launcher.clone();
+    let pending_scan = PendingScanState::with_initial(initial_scan_path);
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(bridge)
         .manage(launcher)
+        .manage(pending_scan)
         .invoke_handler(tauri::generate_handler![
             commands::connection_state,
             commands::get_status,
@@ -66,6 +72,9 @@ pub fn run() -> ExitCode {
             commands::delete_quarantine,
             commands::check_and_apply_updates,
             commands::apply_offline_update,
+            commands::check_app_update,
+            commands::open_release_url,
+            commands::take_pending_scan,
             commands::daemon_launch_info,
             commands::launch_daemon,
         ])

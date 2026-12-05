@@ -51,6 +51,23 @@
     nsExec::ExecToLog '"$SYSDIR\sc.exe" start ${S8GUARD_SERVICE_NAME}'
     Pop $0
   ${EndIf}
+
+  ; Register Windows Explorer right-click context menu for files, folders and drives
+  ; ("使用 Studio0808 Guard 掃描" -> s8guard-ui.exe --scan "%1").
+  ${If} ${FileExists} "$INSTDIR\s8guard-ui.exe"
+    DetailPrint "Registering Windows Explorer context menu..."
+    WriteRegStr HKLM "Software\Classes\*\shell\S8GuardScan" "" "使用 Studio0808 Guard 掃描"
+    WriteRegStr HKLM "Software\Classes\*\shell\S8GuardScan" "Icon" '"$INSTDIR\s8guard-ui.exe",0'
+    WriteRegStr HKLM "Software\Classes\*\shell\S8GuardScan\command" "" '"$INSTDIR\s8guard-ui.exe" --scan "%1"'
+
+    WriteRegStr HKLM "Software\Classes\Directory\shell\S8GuardScan" "" "使用 Studio0808 Guard 掃描"
+    WriteRegStr HKLM "Software\Classes\Directory\shell\S8GuardScan" "Icon" '"$INSTDIR\s8guard-ui.exe",0'
+    WriteRegStr HKLM "Software\Classes\Directory\shell\S8GuardScan\command" "" '"$INSTDIR\s8guard-ui.exe" --scan "%1"'
+
+    WriteRegStr HKLM "Software\Classes\Drive\shell\S8GuardScan" "" "使用 Studio0808 Guard 掃描"
+    WriteRegStr HKLM "Software\Classes\Drive\shell\S8GuardScan" "Icon" '"$INSTDIR\s8guard-ui.exe",0'
+    WriteRegStr HKLM "Software\Classes\Drive\shell\S8GuardScan\command" "" '"$INSTDIR\s8guard-ui.exe" --scan "%1"'
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -72,4 +89,9 @@
   ; binary that is about to be deleted.
   nsExec::ExecToLog '"$SYSDIR\sc.exe" delete ${S8GUARD_SERVICE_NAME}'
   Pop $0
+
+  ; Clean up Windows Explorer right-click context menu entries.
+  DeleteRegKey HKLM "Software\Classes\*\shell\S8GuardScan"
+  DeleteRegKey HKLM "Software\Classes\Directory\shell\S8GuardScan"
+  DeleteRegKey HKLM "Software\Classes\Drive\shell\S8GuardScan"
 !macroend

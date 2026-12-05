@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppConfig,
+  AppUpdateOutcome,
   ConnectionState,
   DaemonStatus,
   IpcEvent,
@@ -21,6 +22,7 @@ import type {
 export const EVENT_DAEMON = "s8guard://daemon-event";
 export const EVENT_CONNECTION = "s8guard://connection";
 export const EVENT_TRAY_ACTION = "s8guard://tray-action";
+export const EVENT_SCAN_REQUEST = "s8guard://scan-request";
 
 /** Normalises anything thrown by `invoke` into a structured UiError. */
 export function toUiError(err: unknown): UiError {
@@ -57,6 +59,9 @@ export const api = {
   checkAndApplyUpdates: () => call<UpdateOutcome>("check_and_apply_updates"),
   applyOfflineUpdate: (bundleDir: string) =>
     call<UpdateOutcome>("apply_offline_update", { bundleDir }),
+  checkAppUpdate: () => call<AppUpdateOutcome>("check_app_update"),
+  openReleaseUrl: (url: string) => call<void>("open_release_url", { url }),
+  takePendingScan: () => call<string | null>("take_pending_scan"),
   daemonLaunchInfo: () => call<LaunchInfo>("daemon_launch_info"),
   launchDaemon: () => call<LaunchOutcome>("launch_daemon"),
 };
@@ -71,6 +76,10 @@ export function onConnection(cb: (s: ConnectionState) => void): Promise<Unlisten
 
 export function onTrayAction(cb: (action: string) => void): Promise<UnlistenFn> {
   return listen<string>(EVENT_TRAY_ACTION, (e) => cb(e.payload));
+}
+
+export function onScanRequest(cb: (path: string) => void): Promise<UnlistenFn> {
+  return listen<string>(EVENT_SCAN_REQUEST, (e) => cb(e.payload));
 }
 
 /** `true` when running inside the Tauri webview (vs. a plain browser preview). */

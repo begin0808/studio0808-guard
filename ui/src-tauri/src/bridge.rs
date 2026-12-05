@@ -24,6 +24,7 @@ use tokio::sync::{broadcast, Mutex};
 
 use crate::error::{UiError, UiResult};
 use crate::ipc_client::IpcClient;
+use crate::tray;
 
 /// Frontend event carrying a raw `s8guard_types::IpcEvent`.
 pub const EVENT_DAEMON: &str = "s8guard://daemon-event";
@@ -129,7 +130,19 @@ impl Bridge {
                 tokio::select! {
                     ev = events.recv() => match ev {
                         Ok(ev) => {
+                            let urgent = matches!(
+                                &ev,
+                                s8guard_types::IpcEvent::ThreatDetected { .. }
+                            ) || matches!(
+                                &ev,
+                                s8guard_types::IpcEvent::ShieldAlert { action_taken, .. }
+                                if !action_taken.starts_with("usb_scan_clean:")
+                                    && action_taken != "usb_inserted_scanning"
+                            );
                             let _ = app.emit(EVENT_DAEMON, &ev);
+                            if urgent {
+                                tray::show_main_window(&app);
+                            }
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(broadcast::error::RecvError::Closed) => break,

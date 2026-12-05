@@ -20,7 +20,7 @@
 1. Download the latest `Studio0808 Guard_<version>_x64-setup.exe` and `SHA256SUMS.txt` from **[GitHub Releases](https://github.com/begin0808/studio0808-guard/releases)** (or via the 1-click button on the [official website](https://begin0808.github.io/studio0808-guard/)).
 2. Verify integrity in PowerShell:
    ```powershell
-   (Get-FileHash '.\Studio0808.Guard_1.2.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash '.\Studio0808.Guard_1.3.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
    ```
 3. Run the installer wizard (supports both **English** and **Traditional Chinese**). Uninstalling automatically stops the background service and cleans up all ransomware canary files.
 
@@ -32,7 +32,7 @@
 
 - 🛡️ **Driverless & Zero-BSOD Architecture**: Pure user-mode Rust engine with zero kernel drivers, designed to run safely alongside Windows Defender.
 - ⚡ **4-Stage Fast Scan Funnel**: Safety pre-filter → Authenticode trust shortcut → Bloom filter + SQLite hash lookup → YARA-X, zip-bomb-safe unpacking, and PE heuristics. The 0-byte empty file hash is dual-hardcoded as never malicious.
-- 🔥 **Three Real-Time Shields**: Download/startup hot-zone watcher, ransomware canary trap with instant process suspension, and suspicious PowerShell / LOLBins behavior detection.
+- 🔥 **Four Real-Time Shields**: Automatic USB drive insertion scanning (anti-USB worm), download/startup hot-zone watcher, ransomware canary trap with instant process suspension, and suspicious PowerShell / LOLBins behavior detection — plus Windows Explorer right-click scan.
 - 🔐 **Ed25519-Signed Signature Updates**: Automated 6-hour signature factory verified by a zero-false-positive gate, SHA-256 digest checks, anti-rollback protection, and atomic hot-swapping.
 - 🗄️ **Encrypted Quarantine Vault**: ChaCha20-Poly1305 encryption with strict reparse-point / symlink refusal (anti-LPE) across quarantine and restore operations.
 - ☀️ **Clean Unified Light Interface**: A single approachable, fluidly responsive light UI that scales cleanly to full screen and integrates advanced scan limits, live scan progress, and activity logs in one place.

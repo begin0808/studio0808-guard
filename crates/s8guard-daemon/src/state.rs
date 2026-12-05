@@ -416,9 +416,10 @@ impl DaemonState {
             db_version: self.db_version.load(Ordering::Acquire),
             offline_mode: cfg.offline_mode,
             active_scan_jobs: self.jobs.active_count(),
-            // FC-09: report what is actually running, not what is configured.
+            // FC-09 / v1.3.0: report what is actually running, not what is configured.
             realtime_shield_active: shield_status.realtime_active,
             canary_shield_active: shield_status.canary_active,
+            usb_shield_active: shield_status.usb_active,
             uptime_seconds: self.started_at.elapsed().as_secs(),
         })
     }
@@ -592,6 +593,14 @@ impl DaemonState {
                     "AUDIT: offline local signature bundle import requested"
                 );
                 let resp = self.execute_offline_update(bundle_dir).await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::CheckAppUpdate => {
+                let resp = self.execute_app_update_check().await;
                 DispatchOutcome {
                     response: resp,
                     deferred_scan: None,
@@ -831,6 +840,129 @@ impl DaemonState {
                 });
                 IpcResponse::Error { message: msg }
             }
+        }
+    }
+
+    /// Checks GitHub Releases for a newer desktop installer (`vX.Y.Z`), strictly
+    /// obeying `offline_mode == true` (zero outbound packets when offline).
+    async fn execute_app_update_check(self: &Arc<Self>) -> IpcResponse {
+        const RELEASES_API_URL: &str =
+            "https://api.github.com/repos/begin0808/studio0808-guard/releases?per_page=15";
+        const ALLOWED_RELEASE_PREFIX: &str =
+            "https://github.com/begin0808/studio0808-guard/releases/";
+        const FALLBACK_RELEASE_URL: &str = "https://github.com/begin0808/studio0808-guard/releases";
+
+        let cfg = match self.current_config() {
+            Ok(c) => c,
+            Err(err) => {
+                return IpcResponse::Error {
+                    message: err.to_string(),
+                };
+            }
+        };
+
+        if cfg.offline_mode {
+            return IpcResponse::Error {
+                message: S8Error::OfflineModeBlocked.to_string(),
+            };
+        }
+
+        let current_str = env!("CARGO_PKG_VERSION").to_string();
+        let current_for_bg = current_str.clone();
+
+        let outcome =
+            tokio::task::spawn_blocking(move || -> Result<(String, bool, String), String> {
+                #[derive(serde::Deserialize)]
+                struct GhAsset {
+                    name: String,
+                }
+                #[derive(serde::Deserialize)]
+                struct GhRelease {
+                    tag_name: String,
+                    #[serde(default)]
+                    draft: bool,
+                    #[serde(default)]
+                    prerelease: bool,
+                    #[serde(default)]
+                    html_url: String,
+                    #[serde(default)]
+                    assets: Vec<GhAsset>,
+                }
+
+                let client = reqwest::blocking::Client::builder()
+                    .timeout(Duration::from_secs(6))
+                    .redirect(reqwest::redirect::Policy::limited(3))
+                    .user_agent(format!("s8guard-daemon/{current_for_bg}"))
+                    .build()
+                    .map_err(|err| format!("failed to build HTTP client: {err}"))?;
+
+                let resp = client
+                    .get(RELEASES_API_URL)
+                    .header("Accept", "application/vnd.github+json")
+                    .send()
+                    .map_err(|err| format!("app update check failed: {err}"))?;
+
+                if !resp.status().is_success() {
+                    return Err(format!(
+                        "app update check returned HTTP {}",
+                        resp.status().as_u16()
+                    ));
+                }
+
+                // Enforce a 512 KiB response cap before JSON parsing to prevent memory DoS.
+                use std::io::Read;
+                let mut body = Vec::new();
+                resp.take(512 * 1024)
+                    .read_to_end(&mut body)
+                    .map_err(|err| format!("failed reading release metadata: {err}"))?;
+
+                let releases: Vec<GhRelease> = serde_json::from_slice(&body)
+                    .map_err(|err| format!("invalid release metadata JSON: {err}"))?;
+
+                let current_ver = semver::Version::parse(&current_for_bg)
+                    .map_err(|err| format!("invalid local version: {err}"))?;
+
+                for rel in releases {
+                    if rel.draft || rel.prerelease {
+                        continue;
+                    }
+                    let Some(stripped) = rel.tag_name.strip_prefix('v') else {
+                        continue;
+                    };
+                    let Ok(candidate_ver) = semver::Version::parse(stripped) else {
+                        continue;
+                    };
+                    let has_installer = rel
+                        .assets
+                        .iter()
+                        .any(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"));
+                    if !has_installer {
+                        continue;
+                    }
+                    let url = if rel.html_url.starts_with(ALLOWED_RELEASE_PREFIX) {
+                        rel.html_url
+                    } else {
+                        FALLBACK_RELEASE_URL.to_string()
+                    };
+                    let available = candidate_ver > current_ver;
+                    return Ok((candidate_ver.to_string(), available, url));
+                }
+
+                Ok((current_for_bg, false, FALLBACK_RELEASE_URL.to_string()))
+            })
+            .await;
+
+        match outcome {
+            Ok(Ok((latest_version, update_available, release_url))) => IpcResponse::AppUpdateInfo {
+                current_version: current_str,
+                latest_version,
+                update_available,
+                release_url,
+            },
+            Ok(Err(message)) => IpcResponse::Error { message },
+            Err(join_err) => IpcResponse::Error {
+                message: format!("app update check task failed: {join_err}"),
+            },
         }
     }
 

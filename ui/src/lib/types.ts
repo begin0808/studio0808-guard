@@ -62,6 +62,7 @@ export interface DaemonStatus {
   active_scan_jobs: number;
   realtime_shield_active: boolean;
   canary_shield_active: boolean;
+  usb_shield_active?: boolean;
   uptime_seconds: number;
 }
 
@@ -74,6 +75,7 @@ export interface AppConfig {
   auto_quarantine_critical: boolean;
   realtime_hot_folders_enabled: boolean;
   canary_shield_enabled: boolean;
+  usb_shield_enabled?: boolean;
   cloud_endpoint_url: string;
   update_manifest_url: string;
 }
@@ -115,6 +117,13 @@ export interface UpdateOutcome {
   updated: boolean;
   currentDbVersion: number;
   message: string;
+}
+
+export interface AppUpdateOutcome {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
 }
 
 export interface LaunchInfo {

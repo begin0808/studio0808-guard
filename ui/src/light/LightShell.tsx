@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   Archive,
   ArrowLeft,
+  ArrowUpCircle,
   BarChart3,
   CheckCircle2,
   CircleHelp,
@@ -27,7 +28,7 @@ import { AboutPanel, PrivacyPanel, ProtectionPanel, ReportsPanel, UpdatePanel, V
 
 type Panel = "protection" | "privacy" | "vault" | "update" | "reports" | "about";
 
-export const APP_VERSION = "1.2.0";
+export const APP_VERSION = "1.3.0";
 
 export function LightShell() {
   const g = useGuard();
@@ -58,7 +59,17 @@ export function LightShell() {
           <span className="text-[17px] font-semibold tracking-tight text-slate-800">Studio0808 Guard</span>
         </button>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          {g.appUpdate?.updateAvailable && (
+            <button
+              type="button"
+              onClick={() => setPanel("update")}
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-200"
+            >
+              <ArrowUpCircle size={14} />
+              <span>v{g.appUpdate.latestVersion}</span>
+            </button>
+          )}
           <IconButton title={t("langToggleTitle")} onClick={g.toggleLang}>
             <Globe size={18} />
             <span className="ml-1 text-xs font-semibold">{t("langToggle")}</span>

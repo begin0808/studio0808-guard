@@ -29,6 +29,8 @@ mod canary;
 #[cfg(windows)]
 mod hot_folder;
 #[cfg(windows)]
+mod usb;
+#[cfg(windows)]
 mod watch_thread;
 
 use std::collections::HashMap;
@@ -54,6 +56,8 @@ pub const HOT_FOLDER_SHIELD: &str = "HotFolderShield";
 pub const CANARY_SHIELD: &str = "CanaryShield";
 /// `shield_type` of process & command-line behavior shield alerts (FC-10).
 pub const BEHAVIOR_SHIELD: &str = "BehaviorShield";
+/// `shield_type` of removable USB drive auto-scan shield alerts (`v1.3.0`).
+pub const USB_SHIELD: &str = "UsbShield";
 
 /// Sub-directory of the data directory holding shield state
 /// (restricted DACL on Windows).
@@ -110,6 +114,8 @@ pub struct ShieldStatus {
     pub canary_active: bool,
     /// The FC-10 process & command-line behavior shield is running.
     pub behavior_active: bool,
+    /// The removable USB drive auto-scan shield is running.
+    pub usb_active: bool,
 }
 
 /// Counters of the hot-folder shield.
@@ -365,6 +371,8 @@ struct ShieldSlots {
     canary: Option<canary::CanaryShield>,
     #[cfg(windows)]
     behavior: Option<behavior::BehaviorShield>,
+    #[cfg(windows)]
+    usb: Option<usb::UsbShield>,
 }
 
 /// Owns the hot-folder, canary, and behavior shields of one daemon instance.
@@ -375,6 +383,7 @@ pub struct ShieldManager {
     realtime_active: AtomicBool,
     canary_active: AtomicBool,
     behavior_active: AtomicBool,
+    usb_active: AtomicBool,
     hot_stats: Arc<HotFolderStats>,
     canary_stats: Arc<CanaryStats>,
     behavior_stats: Arc<BehaviorStats>,
@@ -416,6 +425,7 @@ impl ShieldManager {
             realtime_active: AtomicBool::new(false),
             canary_active: AtomicBool::new(false),
             behavior_active: AtomicBool::new(false),
+            usb_active: AtomicBool::new(false),
             hot_stats: Arc::new(HotFolderStats::default()),
             canary_stats: Arc::new(CanaryStats::default()),
             behavior_stats: Arc::new(BehaviorStats::default()),
@@ -429,6 +439,7 @@ impl ShieldManager {
             realtime_active: self.realtime_active.load(Ordering::Acquire),
             canary_active: self.canary_active.load(Ordering::Acquire),
             behavior_active: self.behavior_active.load(Ordering::Acquire),
+            usb_active: self.usb_active.load(Ordering::Acquire),
         }
     }
 
@@ -498,6 +509,7 @@ impl ShieldManager {
             self.reconcile_hot_folder(&mut slots, cfg.realtime_hot_folders_enabled, &settings);
             self.reconcile_canary(&mut slots, cfg.canary_shield_enabled, &settings);
             self.reconcile_behavior(&mut slots, cfg.behavior_shield_enabled, &settings);
+            self.reconcile_usb(&mut slots, cfg.usb_shield_enabled);
         }
         #[cfg(not(windows))]
         {
@@ -530,6 +542,10 @@ impl ShieldManager {
                 beh.stop();
             }
             self.behavior_active.store(false, Ordering::Release);
+            if let Some(usb_shield) = slots.usb.take() {
+                usb_shield.stop();
+            }
+            self.usb_active.store(false, Ordering::Release);
             let frozen = self.ctx.frozen.list();
             if !frozen.is_empty() {
                 warn!(
@@ -665,6 +681,32 @@ impl ShieldManager {
                 }
                 self.behavior_active.store(false, Ordering::Release);
                 info!("process & command-line behavior shield stopped");
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(windows)]
+    fn reconcile_usb(&self, slots: &mut ShieldSlots, enabled: bool) {
+        match (enabled, slots.usb.is_some()) {
+            (true, false) => match usb::UsbShield::start(&self.ctx, usb::DEFAULT_USB_POLL_INTERVAL)
+            {
+                Ok(shield) => {
+                    info!("removable USB auto-scan shield started");
+                    slots.usb = Some(shield);
+                    self.usb_active.store(true, Ordering::Release);
+                }
+                Err(err) => {
+                    warn!(error = %err, "removable USB auto-scan shield could not start");
+                    self.usb_active.store(false, Ordering::Release);
+                }
+            },
+            (false, true) => {
+                if let Some(shield) = slots.usb.take() {
+                    shield.stop();
+                }
+                self.usb_active.store(false, Ordering::Release);
+                info!("removable USB auto-scan shield stopped");
             }
             _ => {}
         }

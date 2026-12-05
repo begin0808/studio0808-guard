@@ -1,25 +1,33 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Lightweight, zero-`unsafe` single-instance guard for `s8guard-ui`.
+//! Lightweight, zero-`unsafe` single-instance guard + Explorer context-menu
+//! `--scan <path>` forwarder for `s8guard-ui`.
 //!
 //! Closing the main window hides Studio0808 Guard to the system tray. When a
-//! user launches the desktop or Start Menu shortcut again, this module detects
+//! user launches the desktop/Start Menu shortcut or right-clicks a file/folder/
+//! USB drive in Explorer ("使用 Studio0808 Guard 掃描"), this module detects
 //! the already-running UI instance over a local-only Named Pipe, signals it to
-//! unhide and focus its main window, and lets the duplicate process exit
-//! cleanly before creating a second window or tray icon.
+//! unhide and focus its main window (and optionally forwards the validated scan
+//! path), and lets the duplicate process exit cleanly.
 
 #[cfg(windows)]
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 use crate::tray;
+use crate::validation::validate_local_path;
+
+/// Frontend event emitted when Explorer's right-click menu forwards a path to scan.
+pub const EVENT_SCAN_REQUEST: &str = "s8guard://scan-request";
 
 #[cfg(windows)]
 const SINGLE_INSTANCE_PIPE_PREFIX: &str = r"\\.\pipe\s8guard-ui-single-instance-v1";
 const WAKE_COMMAND: &[u8] = b"SHOW\n";
+const SCAN_PREFIX: &str = "SCAN\t";
 const WAKE_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_MESSAGE_BYTES: usize = 4096;
 
 /// Outcome of acquiring the single-instance lock at process startup.
 pub enum AcquireOutcome {
@@ -27,7 +35,7 @@ pub enum AcquireOutcome {
     /// [`InstanceGuard::spawn_listener`] once Tauri setup completes.
     Primary(InstanceGuard),
     /// Another UI instance is already running and has been asked to focus its
-    /// main window; this process should exit with `ExitCode::SUCCESS`.
+    /// main window (and scan `scan_path` if supplied); exit with `SUCCESS`.
     AlreadyRunning,
 }
 
@@ -42,8 +50,22 @@ pub struct InstanceGuard {
     _marker: (),
 }
 
-/// Computes a per-user local pipe name so multiple Windows desktop sessions on
-/// the same machine do not collide.
+/// Extracts and strictly validates an optional `--scan <path>` CLI argument.
+#[must_use]
+pub fn extract_cli_scan_path() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--scan" {
+            if let Some(raw_path) = args.next() {
+                if let Ok(valid) = validate_local_path(&raw_path) {
+                    return Some(valid.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(windows)]
 fn default_pipe_name() -> String {
     let raw_user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string());
@@ -60,30 +82,45 @@ fn default_pipe_name() -> String {
     format!("{SINGLE_INSTANCE_PIPE_PREFIX}-{suffix}")
 }
 
+#[cfg(windows)]
+fn build_payload(scan_path: Option<&str>) -> Vec<u8> {
+    match scan_path {
+        Some(p) if !p.is_empty() && !p.contains('\n') && !p.contains('\r') => {
+            let mut out = format!("{SCAN_PREFIX}{p}\n").into_bytes();
+            if out.len() <= MAX_MESSAGE_BYTES {
+                return out;
+            }
+            out.clear();
+            WAKE_COMMAND.to_vec()
+        }
+        _ => WAKE_COMMAND.to_vec(),
+    }
+}
+
 /// Attempts to acquire the primary UI instance lock.
 ///
-/// Must be called from a Tokio runtime context (or creates a temporary
-/// single-thread runtime when called before `tauri::Builder::run`).
+/// Must be called from a Tokio runtime context.
 #[must_use]
-pub fn acquire_or_focus_existing() -> AcquireOutcome {
+pub fn acquire_or_focus_existing(scan_path: Option<&str>) -> AcquireOutcome {
     #[cfg(windows)]
     {
-        acquire_or_focus_on_pipe(&default_pipe_name())
+        acquire_or_focus_on_pipe(&default_pipe_name(), scan_path)
     }
     #[cfg(not(windows))]
     {
+        let _ = scan_path;
         AcquireOutcome::Primary(InstanceGuard { _marker: () })
     }
 }
 
 #[cfg(windows)]
-fn acquire_or_focus_on_pipe(pipe_name: &str) -> AcquireOutcome {
+fn acquire_or_focus_on_pipe(pipe_name: &str, scan_path: Option<&str>) -> AcquireOutcome {
     use tokio::net::windows::named_pipe::ServerOptions;
 
     let created = ServerOptions::new()
         .first_pipe_instance(true)
         .reject_remote_clients(true)
-        .in_buffer_size(256)
+        .in_buffer_size(MAX_MESSAGE_BYTES as u32)
         .out_buffer_size(256)
         .create(pipe_name);
 
@@ -98,14 +135,14 @@ fn acquire_or_focus_on_pipe(pipe_name: &str) -> AcquireOutcome {
                 ErrorKind::PermissionDenied | ErrorKind::AlreadyExists
             ) =>
         {
-            notify_existing_instance(pipe_name);
+            notify_existing_instance(pipe_name, &build_payload(scan_path));
             AcquireOutcome::AlreadyRunning
         }
         Err(_) => {
-            // Unexpected OS error: fail open so the user can still open the UI
-            // rather than silently refusing to launch.
             if let Ok(server) = ServerOptions::new()
                 .reject_remote_clients(true)
+                .in_buffer_size(MAX_MESSAGE_BYTES as u32)
+                .out_buffer_size(256)
                 .create(pipe_name)
             {
                 AcquireOutcome::Primary(InstanceGuard {
@@ -113,7 +150,7 @@ fn acquire_or_focus_on_pipe(pipe_name: &str) -> AcquireOutcome {
                     initial_server: server,
                 })
             } else {
-                notify_existing_instance(pipe_name);
+                notify_existing_instance(pipe_name, &build_payload(scan_path));
                 AcquireOutcome::AlreadyRunning
             }
         }
@@ -121,17 +158,15 @@ fn acquire_or_focus_on_pipe(pipe_name: &str) -> AcquireOutcome {
 }
 
 #[cfg(windows)]
-fn notify_existing_instance(pipe_name: &str) {
+fn notify_existing_instance(pipe_name: &str, payload: &[u8]) {
     use std::fs::OpenOptions;
     use std::io::Write;
 
-    // Best-effort short retry in case the primary instance is cycling between
-    // two pipe handles.
     let deadline = std::time::Instant::now() + WAKE_TIMEOUT;
     while std::time::Instant::now() < deadline {
         match OpenOptions::new().write(true).open(pipe_name) {
             Ok(mut pipe) => {
-                let _ = pipe.write_all(WAKE_COMMAND);
+                let _ = pipe.write_all(payload);
                 let _ = pipe.flush();
                 return;
             }
@@ -140,9 +175,17 @@ fn notify_existing_instance(pipe_name: &str) {
     }
 }
 
+fn parse_scan_request(raw: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(raw).ok()?.trim();
+    let path_str = text.strip_prefix(SCAN_PREFIX)?;
+    let validated = validate_local_path(path_str).ok()?;
+    Some(validated.to_string_lossy().into_owned())
+}
+
 impl InstanceGuard {
     /// Spawns a background listener that shows and focuses the main window
-    /// whenever a secondary `s8guard-ui` launch connects.
+    /// (and forwards validated `--scan` targets) whenever a secondary
+    /// `s8guard-ui` launch connects.
     pub fn spawn_listener(self, app: AppHandle) {
         #[cfg(windows)]
         {
@@ -158,11 +201,9 @@ impl InstanceGuard {
                         continue;
                     }
 
-                    // Immediately open the next server instance before handling
-                    // this connection so rapid double-clicks never race.
                     let next_server = match ServerOptions::new()
                         .reject_remote_clients(true)
-                        .in_buffer_size(256)
+                        .in_buffer_size(MAX_MESSAGE_BYTES as u32)
                         .out_buffer_size(256)
                         .create(&pipe_name)
                     {
@@ -171,11 +212,21 @@ impl InstanceGuard {
                     };
 
                     let mut connected = std::mem::replace(&mut current_server, next_server);
-                    let mut buf = [0u8; 32];
-                    let _ =
-                        tokio::time::timeout(Duration::from_millis(500), connected.read(&mut buf))
-                            .await;
+                    let mut buf = vec![0u8; MAX_MESSAGE_BYTES];
+                    let bytes_read = match tokio::time::timeout(
+                        Duration::from_millis(500),
+                        connected.read(&mut buf),
+                    )
+                    .await
+                    {
+                        Ok(Ok(n)) => n,
+                        _ => 0,
+                    };
+
                     tray::show_main_window(&app);
+                    if let Some(scan_path) = parse_scan_request(&buf[..bytes_read]) {
+                        let _ = app.emit(EVENT_SCAN_REQUEST, scan_path);
+                    }
                 }
             });
         }
@@ -191,38 +242,37 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn second_acquire_on_same_pipe_detects_already_running() {
+    async fn second_acquire_on_same_pipe_detects_already_running_and_forwards_scan() {
         let pipe = format!(
             r"\\.\pipe\s8guard-ui-si-test-{}",
             uuid::Uuid::new_v4().simple()
         );
-        let first = acquire_or_focus_on_pipe(&pipe);
+        let first = acquire_or_focus_on_pipe(&pipe, None);
         let guard = match first {
             AcquireOutcome::Primary(g) => g,
             AcquireOutcome::AlreadyRunning => panic!("first instance should be primary"),
         };
 
-        // Spawn a single accept on the test pipe so notify_existing_instance
-        // completes immediately instead of waiting for WAKE_TIMEOUT.
         let accept_task = tokio::spawn(async move {
             let mut server = guard.initial_server;
             let _ = server.connect().await;
-            let mut buf = [0u8; 16];
+            let mut buf = vec![0u8; MAX_MESSAGE_BYTES];
             let n = tokio::io::AsyncReadExt::read(&mut server, &mut buf)
                 .await
                 .unwrap_or(0);
             (server, buf[..n].to_vec())
         });
 
+        let target = r"C:\Users\Public\Downloads";
         let second = tokio::task::spawn_blocking({
             let pipe = pipe.clone();
-            move || acquire_or_focus_on_pipe(&pipe)
+            move || acquire_or_focus_on_pipe(&pipe, Some(target))
         })
         .await
         .expect("blocking task");
 
         assert!(matches!(second, AcquireOutcome::AlreadyRunning));
         let (_server, payload) = accept_task.await.expect("accept task");
-        assert_eq!(payload, WAKE_COMMAND);
+        assert_eq!(parse_scan_request(&payload).as_deref(), Some(target));
     }
 }

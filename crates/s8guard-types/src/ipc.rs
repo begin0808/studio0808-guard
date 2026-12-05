@@ -25,6 +25,8 @@ pub struct DaemonStatus {
     pub active_scan_jobs: u32,
     pub realtime_shield_active: bool,
     pub canary_shield_active: bool,
+    #[serde(default)]
+    pub usb_shield_active: bool,
     pub uptime_seconds: u64,
 }
 
@@ -54,6 +56,7 @@ pub enum IpcRequest {
     ApplyOfflineUpdate {
         bundle_dir: PathBuf,
     },
+    CheckAppUpdate,
     GetConfig,
     UpdateConfig {
         config: AppConfig,
@@ -88,6 +91,12 @@ pub enum IpcResponse {
         updated: bool,
         current_db_version: u64,
         message: String,
+    },
+    AppUpdateInfo {
+        current_version: String,
+        latest_version: String,
+        update_available: bool,
+        release_url: String,
     },
     Config(AppConfig),
     Ack,

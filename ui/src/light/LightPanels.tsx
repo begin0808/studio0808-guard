@@ -13,6 +13,7 @@ import {
   CloudDownload,
   Cpu,
   Database,
+  ExternalLink,
   FileKey2,
   FolderInput,
   Gauge,
@@ -162,6 +163,26 @@ export function ProtectionPanel() {
       <p className="text-sm text-slate-500">{t("protectionDesc")}</p>
 
       <Section title={t("protectionTitle")} icon={<ShieldCheck size={16} className="text-guard-green" />}>
+        <SettingRow
+          title={t("usbShield")}
+          desc={t("usbShieldDesc")}
+          statusBadge={
+            status
+              ? {
+                  label: status.usb_shield_active ? t("shieldActive") : t("shieldInactive"),
+                  active: !!status.usb_shield_active,
+                }
+              : undefined
+          }
+          control={
+            <Toggle
+              label={t("usbShield")}
+              checked={cfg?.usb_shield_enabled ?? true}
+              disabled={!connected || !cfg}
+              onChange={(v) => void patchConfig({ usb_shield_enabled: v })}
+            />
+          }
+        />
         <SettingRow
           title={t("realtime")}
           desc={t("realtimeDesc")}
@@ -508,8 +529,23 @@ export function VaultPanel() {
 }
 
 export function UpdatePanel() {
-  const { t, lang, status, config, lastUpdateCheck, updating, importing, checkUpdates, importOfflineBundle, updateLog, connected } =
-    useGuard();
+  const {
+    t,
+    lang,
+    status,
+    config,
+    lastUpdateCheck,
+    updating,
+    importing,
+    appUpdate,
+    checkingAppUpdate,
+    checkUpdates,
+    importOfflineBundle,
+    checkAppUpdate,
+    openReleaseUrl,
+    updateLog,
+    connected,
+  } = useGuard();
   const offline = !!config?.offline_mode;
   const ver = status?.db_version ?? 0;
 
@@ -594,6 +630,50 @@ export function UpdatePanel() {
       </div>
       {offline && <div className="text-sm text-amber-600">{t("onlineDisabledOffline")}</div>}
       <p className="text-xs text-slate-400">{t("importDesc")}</p>
+
+      {/* Application self-update check (offline-safe via daemon IPC) */}
+      <Section title={t("appUpdateTitle")} icon={<CloudDownload size={16} className="text-guard-green" />}>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-[220px] flex-1">
+            <p className="text-sm text-slate-600">{t("appUpdateDesc")}</p>
+            {appUpdate && (
+              <div
+                className={`mt-1.5 text-sm font-semibold ${
+                  appUpdate.updateAvailable ? "text-guard-green" : "text-slate-600"
+                }`}
+              >
+                {appUpdate.updateAvailable
+                  ? t("appUpdateAvailable", {
+                      latest: appUpdate.latestVersion,
+                      current: appUpdate.currentVersion,
+                    })
+                  : t("appUpdateUpToDate", { ver: appUpdate.currentVersion })}
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {appUpdate?.updateAvailable && (
+              <button
+                type="button"
+                onClick={() => void openReleaseUrl(appUpdate.releaseUrl)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-guard-green-dark"
+              >
+                <ExternalLink size={15} />
+                {t("appUpdateDownload")}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void checkAppUpdate(false)}
+              disabled={!connected || offline || checkingAppUpdate}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:border-guard-green hover:text-guard-green disabled:opacity-50"
+            >
+              {checkingAppUpdate && <Loader2 size={14} className="animate-spin" />}
+              {checkingAppUpdate ? t("appUpdateChecking") : t("appUpdateCheck")}
+            </button>
+          </div>
+        </div>
+      </Section>
 
       <Section title={t("updateLog")}>
         {updateLog.length === 0 ? (

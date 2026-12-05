@@ -18,6 +18,9 @@ const APP_COMMANDS: &[&str] = &[
     "delete_quarantine",
     "check_and_apply_updates",
     "apply_offline_update",
+    "check_app_update",
+    "open_release_url",
+    "take_pending_scan",
     "daemon_launch_info",
     "launch_daemon",
 ];

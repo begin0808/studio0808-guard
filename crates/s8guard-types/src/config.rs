@@ -48,6 +48,9 @@ pub struct AppConfig {
     /// Phase 2 (FC-10): Enable real-time process & command-line behavior shield.
     #[serde(default)]
     pub behavior_shield_enabled: bool,
+    /// Automatically scan newly inserted removable USB drives for USB worms and malware (default `true`).
+    #[serde(default = "default_usb_shield_enabled")]
+    pub usb_shield_enabled: bool,
     /// Cloud SHA-256 reputation lookup endpoint URL.
     pub cloud_endpoint_url: String,
     /// Signed update manifest URL.
@@ -120,6 +123,10 @@ fn restore_slot(slot: &mut Option<ApiKey>, previous: Option<&ApiKey>) {
     }
 }
 
+fn default_usb_shield_enabled() -> bool {
+    true
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -132,6 +139,7 @@ impl Default for AppConfig {
             realtime_hot_folders_enabled: false,
             canary_shield_enabled: false,
             behavior_shield_enabled: false,
+            usb_shield_enabled: true,
             cloud_endpoint_url: "https://api.studio0808.dev/guard/v1/reputation".to_string(),
             update_manifest_url: "https://begin0808.github.io/studio0808-guard/guard/manifest.json"
                 .to_string(),

@@ -91,6 +91,8 @@ const zh = {
   protectionDesc: "調整即時護盾、自動隔離、啟發式靈敏度與進階掃描安全上限。",
   realtime: "熱區即時監控",
   realtimeDesc: "即時監控下載、桌面與啟動資料夾的新增檔案，落盤瞬間自動防抖掃描。",
+  usbShield: "隨身碟插入自動掃描",
+  usbShieldDesc: "插入 USB 隨身碟時自動快篩 autorun.inf、惡意捷徑與可疑執行檔，預防隨身碟病毒。",
   canary: "勒索誘餌護盾",
   canaryDesc: "佈署受保護的誘餌檔案，一旦偵測到異常批次加密竄改立即凍結可疑程序。",
   autoQuarantine: "自動隔離嚴重威脅",
@@ -160,6 +162,13 @@ const zh = {
   updateNone: "已是最新版本（v{ver}）",
   updateLog: "更新紀錄",
   updateLogEmpty: "尚無更新紀錄",
+  appUpdateTitle: "主程式版本檢查",
+  appUpdateDesc: "檢查 GitHub Releases 是否有新版 Studio0808 Guard 安裝包（純離線模式下自動停用）。",
+  appUpdateCheck: "檢查主程式更新",
+  appUpdateChecking: "檢查主程式版本中…",
+  appUpdateUpToDate: "目前主程式已是最新版本（v{ver}）",
+  appUpdateAvailable: "發現新版主程式 v{latest}（目前為 v{current}）",
+  appUpdateDownload: "前往下載新版安裝包",
 
   // Reports
   reportsTitle: "最近掃描摘要",
@@ -190,7 +199,7 @@ const zh = {
   aboutTipsTitle: "使用小技巧",
   aboutTip1: "直接把檔案或資料夾拖曳進視窗即可立即掃描。",
   aboutTip2: "關閉視窗會縮小到右下角系統列，防護持續運作；右鍵系統列圖示可「完全退出」。",
-  aboutTip3: "視窗支援自由縮放與最大化全螢幕，所有進階防護上限與系統事件紀錄皆可在對應頁面檢視。",
+  aboutTip3: "在檔案總管對任何檔案、資料夾或隨身碟按右鍵，可直接點選「使用 Studio0808 Guard 掃描」。",
 
   // System overview & advanced settings (all localized)
   navDashboard: "系統總覽",
@@ -349,6 +358,8 @@ const en: Dict = {
   protectionDesc: "Tune real-time shields, auto-quarantine, heuristic sensitivity and scan safety limits.",
   realtime: "Hot-folder real-time monitoring",
   realtimeDesc: "Watches high-risk folders such as Downloads, Desktop and Startup for newly written files.",
+  usbShield: "Auto-scan inserted USB drives",
+  usbShieldDesc: "Automatically scans newly plugged-in removable drives for autorun.inf lures, shortcut worms and malware.",
   canary: "Ransomware canary shield",
   canaryDesc: "Plants protected decoy files and suspends any suspicious process attempting mass encryption.",
   autoQuarantine: "Auto-quarantine critical threats",
@@ -415,6 +426,13 @@ const en: Dict = {
   updateNone: "Already up to date (v{ver})",
   updateLog: "Update log",
   updateLogEmpty: "No update activity yet",
+  appUpdateTitle: "Application version check",
+  appUpdateDesc: "Checks GitHub Releases for a newer Studio0808 Guard installer (disabled automatically in offline mode).",
+  appUpdateCheck: "Check app updates",
+  appUpdateChecking: "Checking app version…",
+  appUpdateUpToDate: "App is up to date (v{ver})",
+  appUpdateAvailable: "New version v{latest} available (current: v{current})",
+  appUpdateDownload: "Open download page",
 
   reportsTitle: "Recent scan reports",
   reportsEmpty: "No scans yet — press “Health Check” to run your first scan.",
@@ -443,7 +461,7 @@ const en: Dict = {
   aboutTipsTitle: "Tips",
   aboutTip1: "Drag files or folders into the window to scan them instantly.",
   aboutTip2: "Closing the window minimises to the system tray and protection keeps running; right-click the tray icon to quit completely.",
-  aboutTip3: "Resize or maximise the window freely; advanced scan safety limits and live activity logs are available inside their tabs.",
+  aboutTip3: "Right-click any file, folder or USB drive in Windows Explorer and choose “Scan with Studio0808 Guard”.",
 
   navDashboard: "System Overview",
   navTelemetry: "Live Scan",
