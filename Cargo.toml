@@ -59,4 +59,4 @@ zstd = "0.13"
 # x86_64-pc-windows-gnu and x86_64-pc-windows-msvc toolchains without
 # requiring vendor import libraries.
 windows-sys = "0.61"
-windows-link = "0.2"
+windows-link = "0.101"
