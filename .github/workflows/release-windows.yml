@@ -128,7 +128,7 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $out) 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"))
           Get-Content -LiteralPath (Join-Path $out 'SHA256SUMS.txt')
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-release
           path: dist/release/

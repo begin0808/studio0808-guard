@@ -177,7 +177,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 's8guard-keys'
           if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: signature-bundle
           path: |
