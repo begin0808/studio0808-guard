@@ -4,23 +4,52 @@
 
 ## 開發環境
 
-- Rust stable（Windows 建議 `x86_64-pc-windows-msvc`）、Node.js ≥ 22.18。
+- Rust stable（Windows 建議 `x86_64-pc-windows-msvc`）、Node.js ≥ 22.18、Windows 10/11。
 - 防毒軟體可能短暫鎖定 `target\` 下新產生的測試執行檔（`os error 5`）。請將**本專案的 `target\` 目錄**加入排除清單，或改用 `$env:CARGO_TARGET_DIR` 指向另一個子目錄；**請勿停用即時防護**。
 
-## 提交前必過檢查
+## 從原始碼建置與打包
 
 ```powershell
+# 1. 核心 Workspace：格式、靜態檢查、測試
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+
+# 2. Tauri 橋接層（乾淨 clone 即可通過，不需先編譯 daemon）
 cargo check --manifest-path ui/src-tauri/Cargo.toml
-cd ui; npm run build; cd ..
-cd cloud-worker; npm run build; cd ..
-# 若變更 rules/、scripts/ 或簽章流程：
+
+# 3. 前端與雲端 Worker
+cd ui; npm ci; npm run build; cd ..
+cd cloud-worker; npm ci; npm run build; cd ..
+
+# 4. 打包 Windows NSIS 安裝包（先準備 sidecar，再以疊加設定檔建置）
+./scripts/prepare_tauri_sidecars.ps1 -Build
+cd ui; npx tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json
+
+# 5. 本機離線驗收病毒碼工廠（不需網路、使用臨時金鑰）
 powershell -ExecutionPolicy Bypass -File scripts/verify_signature_pipeline.ps1
 ```
 
-CI（[`ci-security.yml`](.github/workflows/ci-security.yml)）會在每個 PR 重跑以上項目，外加 `cargo audit` 與 `npm audit`。
+> `externalBin`（daemon／CLI sidecar）刻意只寫在 [`ui/src-tauri/tauri.bundle.conf.json`](ui/src-tauri/tauri.bundle.conf.json)，讓乾淨 clone 的 `cargo check` 不必先編譯 sidecar。
+
+CI（[`ci-security.yml`](.github/workflows/ci-security.yml)）會在每個 PR 自動執行上述檢查，外加 `cargo audit` 與 `npm audit`。
+
+## 專案結構
+
+```text
+crates/
+  s8guard-types/      共用型別與設定契約            s8guard-pal/      平台抽象 Trait
+  s8guard-pal-win/    Windows 安全適配層            s8guard-core/     掃描漏斗、雜湊庫、YARA-X、隔離區
+  s8guard-updater/    Ed25519 更新器                s8guard-cloud/    雲端信譽客戶端
+  s8guard-daemon/     守護服務與即時護盾            s8guard-cli/      CLI 與簽章工廠（sig keygen/pack/aggregate）
+ui/                   Tauri v2 雙風格桌面介面（src-tauri/windows/installer-hooks.nsh：NSIS 解除安裝 Hook）
+cloud-worker/         Cloudflare Workers 信譽與 Kill-Switch API
+rules/                core/*.yar 精選規則 · allowlist_hashes.txt · curated_hashes.txt
+scripts/              病毒碼工廠、離線驗收、sidecar 準備、選配程式碼簽章
+website/              GitHub Pages 官方介紹頁（與 /guard/ 病毒碼站同步部署）
+.github/workflows/    ci-security · signature-factory · release-windows
+docs/                 使用者手冊、上線部署手冊、功能卡片與驗收報告
+```
 
 ## 程式碼規範（不可妥協）
 
