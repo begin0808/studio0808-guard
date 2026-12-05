@@ -20,7 +20,7 @@
 1. Download the latest `Studio0808 Guard_<version>_x64-setup.exe` and `SHA256SUMS.txt` from **[GitHub Releases](https://github.com/begin0808/studio0808-guard/releases)** (or via the 1-click button on the [official website](https://begin0808.github.io/studio0808-guard/)).
 2. Verify integrity in PowerShell:
    ```powershell
-   (Get-FileHash '.\Studio0808 Guard_0.1.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash '.\Studio0808.Guard_1.1.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
    ```
 3. Run the installer wizard (supports both **English** and **Traditional Chinese**). Uninstalling automatically stops the background service and cleans up all ransomware canary files.
 

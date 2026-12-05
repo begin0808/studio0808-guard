@@ -1,7 +1,7 @@
 {
   "name": "s8guard-ui",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.1.0",
   "license": "MPL-2.0",
   "description": "Studio0808 Guard dual-persona desktop dashboard (Tauri v2 + React + TypeScript + Tailwind CSS)",
   "type": "module",

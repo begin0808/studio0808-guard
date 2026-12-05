@@ -16,26 +16,43 @@ pub mod commands;
 pub mod daemon_launcher;
 pub mod error;
 pub mod ipc_client;
+pub mod single_instance;
 pub mod tray;
 pub mod validation;
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use tauri::WindowEvent;
 
 use crate::bridge::Bridge;
 use crate::commands::LauncherState;
+use crate::daemon_launcher::LAUNCH_READY_TIMEOUT;
 use crate::ipc_client::DEFAULT_IPC_ENDPOINT;
+use crate::single_instance::{acquire_or_focus_existing, AcquireOutcome};
 
 /// Builds and runs the Tauri application.
 pub fn run() -> ExitCode {
+    // Prevent duplicate UI windows / tray icons: if an instance is already
+    // running (including hidden in the system tray), focus it and exit cleanly.
+    // Executed inside Tauri's Tokio runtime so the Named Pipe server binds to
+    // the same reactor that `.setup()` spawns the wake listener on.
+    let instance_guard = match tauri::async_runtime::block_on(async { acquire_or_focus_existing() })
+    {
+        AcquireOutcome::Primary(guard) => guard,
+        AcquireOutcome::AlreadyRunning => return ExitCode::SUCCESS,
+    };
+
     let bridge = Bridge::new(resolve_endpoint());
     let supervisor_bridge = bridge.clone();
+    let autostart_bridge = bridge.clone();
+    let launcher = LauncherState::default();
+    let autostart_launcher = launcher.clone();
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(bridge)
-        .manage(LauncherState::default())
+        .manage(launcher)
         .invoke_handler(tauri::generate_handler![
             commands::connection_state,
             commands::get_status,
@@ -54,7 +71,16 @@ pub fn run() -> ExitCode {
         ])
         .setup(move |app| {
             tray::install(app)?;
-            supervisor_bridge.spawn_supervisor(app.handle().clone());
+            let handle = app.handle().clone();
+            instance_guard.spawn_listener(handle.clone());
+            supervisor_bridge.spawn_supervisor(handle.clone());
+            // Auto-start s8guard-daemon in the background if the Windows
+            // Service isn't already listening (e.g. portable/dev runs or
+            // after manual service stop) so users never have to click
+            // "start background service" on every launch.
+            tauri::async_runtime::spawn(async move {
+                ensure_daemon_running(handle, autostart_bridge, autostart_launcher).await;
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -75,6 +101,44 @@ pub fn run() -> ExitCode {
             eprintln!("s8guard-ui failed to start: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Automatically launches `s8guard-daemon --console` when the UI opens if no
+/// daemon (Windows Service or console instance) is already listening on IPC.
+async fn ensure_daemon_running(app: tauri::AppHandle, bridge: Bridge, launcher: LauncherState) {
+    let _guard = launcher.lock_launch().await;
+    if bridge
+        .main_client(&app, Duration::from_millis(400))
+        .await
+        .is_ok()
+    {
+        return;
+    }
+
+    // Brief grace period in case the Windows Service is finishing startup right
+    // after system boot or installation.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    if bridge
+        .main_client(&app, Duration::from_millis(400))
+        .await
+        .is_ok()
+    {
+        return;
+    }
+
+    if launcher.child_alive() {
+        let _ = bridge
+            .wait_until_reachable(&app, LAUNCH_READY_TIMEOUT)
+            .await;
+        return;
+    }
+
+    if let Ok((_outcome, child)) = daemon_launcher::spawn_daemon() {
+        launcher.store(child);
+        let _ = bridge
+            .wait_until_reachable(&app, LAUNCH_READY_TIMEOUT)
+            .await;
     }
 }
 

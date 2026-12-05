@@ -30,6 +30,29 @@
   !insertmacro S8GUARD_STOP_DAEMON
 !macroend
 
+!macro NSIS_HOOK_POSTINSTALL
+  ; Register and start S8GuardDaemon as an automatic Windows Service so
+  ; background protection runs right after installation and across reboots.
+  ; Always quote the executable path inside binPath= (prevents CWE-428).
+  ${If} ${FileExists} "$INSTDIR\${S8GUARD_DAEMON_EXE}"
+    DetailPrint "Registering Studio0808 Guard background protection service..."
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" create ${S8GUARD_SERVICE_NAME} binPath= "\"$INSTDIR\${S8GUARD_DAEMON_EXE}\" --service" start= auto DisplayName= "Studio0808 Guard Protection Service"'
+    Pop $0
+    ${If} $0 != 0
+      ; Service already exists (e.g., in-place upgrade): update its binary path and start type.
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" config ${S8GUARD_SERVICE_NAME} binPath= "\"$INSTDIR\${S8GUARD_DAEMON_EXE}\" --service" start= auto DisplayName= "Studio0808 Guard Protection Service"'
+      Pop $0
+    ${EndIf}
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" description ${S8GUARD_SERVICE_NAME} "Studio0808 Guard real-time antivirus and signature protection service."'
+    Pop $0
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" failure ${S8GUARD_SERVICE_NAME} reset= 86400 actions= restart/5000/restart/10000/restart/30000'
+    Pop $0
+    DetailPrint "Starting Studio0808 Guard background protection service..."
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" start ${S8GUARD_SERVICE_NAME}'
+    Pop $0
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro S8GUARD_STOP_DAEMON
 

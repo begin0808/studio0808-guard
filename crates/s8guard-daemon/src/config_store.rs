@@ -22,6 +22,12 @@ pub const CONFIG_FILENAME: &str = "config.json";
 /// Maximum allowed size of `config.json` on disk (256 KiB) to prevent memory DoS.
 pub const MAX_CONFIG_FILE_BYTES: u64 = 256 * 1024;
 
+/// Pre-release placeholder manifest URL used in early local dev builds before
+/// the official GitHub Pages signature feed went live. Any persisted config
+/// still pointing at this unreachable placeholder is automatically migrated on
+/// startup so upgrades work without manual intervention.
+const LEGACY_PLACEHOLDER_MANIFEST_URL: &str = "https://updates.studio0808.dev/guard/manifest.json";
+
 #[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
@@ -138,9 +144,32 @@ pub fn load_or_init_config(config_path: &Path) -> Result<AppConfig, S8Error> {
     }
 
     let bytes = read_file_bounded_safe(&resolved, MAX_CONFIG_FILE_BYTES)?;
-    let cfg: AppConfig = serde_json::from_slice(&bytes)
+    let mut cfg: AppConfig = serde_json::from_slice(&bytes)
         .map_err(|err| S8Error::InvalidConfig(format!("failed to parse config.json: {err}")))?;
     cfg.validate()?;
+
+    if cfg
+        .update_manifest_url
+        .trim()
+        .eq_ignore_ascii_case(LEGACY_PLACEHOLDER_MANIFEST_URL)
+    {
+        let migrated_url = AppConfig::default().update_manifest_url;
+        info!(
+            old_url = %cfg.update_manifest_url,
+            new_url = %migrated_url,
+            path = %resolved.display(),
+            "migrating legacy placeholder update_manifest_url to official feed"
+        );
+        cfg.update_manifest_url = migrated_url;
+        if let Err(err) = save_config_atomic(&resolved, &cfg) {
+            warn!(
+                error = %err,
+                path = %resolved.display(),
+                "migrated update_manifest_url in memory but failed to persist config.json"
+            );
+        }
+    }
+
     Ok(cfg)
 }
 
@@ -395,4 +424,44 @@ pub(crate) fn write_atomic_safe(dest: &Path, bytes: &[u8]) -> Result<(), S8Error
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_or_init_migrates_legacy_placeholder_manifest_url() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join(CONFIG_FILENAME);
+        let legacy = AppConfig {
+            update_manifest_url: LEGACY_PLACEHOLDER_MANIFEST_URL.to_string(),
+            ..AppConfig::default()
+        };
+        save_config_atomic(&cfg_path, &legacy).expect("save legacy config");
+
+        let loaded = load_or_init_config(&cfg_path).expect("load migrated config");
+        let expected = AppConfig::default().update_manifest_url;
+        assert_eq!(loaded.update_manifest_url, expected);
+
+        let persisted: AppConfig =
+            serde_json::from_slice(&fs::read(&cfg_path).expect("read persisted"))
+                .expect("parse persisted");
+        assert_eq!(persisted.update_manifest_url, expected);
+    }
+
+    #[test]
+    fn load_or_init_preserves_custom_manifest_url() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join(CONFIG_FILENAME);
+        let custom_url = "https://mirror.example.org/guard/manifest.json".to_string();
+        let custom = AppConfig {
+            update_manifest_url: custom_url.clone(),
+            ..AppConfig::default()
+        };
+        save_config_atomic(&cfg_path, &custom).expect("save custom config");
+
+        let loaded = load_or_init_config(&cfg_path).expect("load custom config");
+        assert_eq!(loaded.update_manifest_url, custom_url);
+    }
 }

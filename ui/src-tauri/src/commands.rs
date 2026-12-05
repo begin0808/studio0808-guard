@@ -5,7 +5,7 @@
 //! structured [`UiError`]. Each command is also gated by an explicit
 //! capability permission (see `build.rs` + `capabilities/main-window.json`).
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use s8guard_types::{AppConfig, DaemonStatus, IpcRequest, IpcResponse, QuarantineEntry, ScanType};
 use serde::Serialize;
@@ -19,14 +19,15 @@ use crate::validation::{
 };
 
 /// Tracks the background daemon process launched by this UI (if any).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct LauncherState {
-    child: Mutex<Option<std::process::Child>>,
+    child: Arc<Mutex<Option<std::process::Child>>>,
+    launch_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl LauncherState {
     /// Returns `true` if a previously launched child is still running.
-    fn child_alive(&self) -> bool {
+    pub(crate) fn child_alive(&self) -> bool {
         match self.child.lock() {
             Ok(mut guard) => match guard.as_mut().map(std::process::Child::try_wait) {
                 Some(Ok(None)) => true,
@@ -48,10 +49,16 @@ impl LauncherState {
         }
     }
 
-    fn store(&self, child: std::process::Child) {
+    pub(crate) fn store(&self, child: std::process::Child) {
         if let Ok(mut guard) = self.child.lock() {
             *guard = Some(child);
         }
+    }
+
+    /// Serializes startup auto-launch and manual button clicks so two daemon
+    /// processes are never spawned concurrently.
+    pub(crate) async fn lock_launch(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.launch_lock.lock().await
     }
 }
 
@@ -283,6 +290,7 @@ pub async fn launch_daemon(
     bridge: State<'_, Bridge>,
     launcher: State<'_, LauncherState>,
 ) -> UiResult<LaunchOutcome> {
+    let _guard = launcher.lock_launch().await;
     if bridge
         .main_client(&app, std::time::Duration::from_millis(300))
         .await
