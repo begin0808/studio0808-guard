@@ -58,5 +58,5 @@ zstd = "0.13"
 # `windows-link` raw-dylib imports, so it builds on both the
 # x86_64-pc-windows-gnu and x86_64-pc-windows-msvc toolchains without
 # requiring vendor import libraries.
-windows-sys = "0.61"
+windows-sys = "0.101"
 windows-link = "0.2"
