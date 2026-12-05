@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Timelike, Utc};
 use s8guard_cloud::{CloudClientOptions, CloudReputationClient};
 use s8guard_core::{
     decode_hex, CloudReputationProvider, DirectoryScanOptions, EngineSnapshot, QuarantineConfig,
@@ -20,7 +20,7 @@ use s8guard_core::{
 use s8guard_pal::PlatformSecurity;
 use s8guard_types::{
     AppConfig, DaemonStatus, IpcEvent, IpcRequest, IpcResponse, S8Error, ScanSummary, ScanType,
-    ScanVerdict, ThreatSeverity,
+    ScanVerdict, ThreatSeverity, MAX_EXCLUDED_PATHS,
 };
 use s8guard_updater::{SignatureUpdater, UpdateOptions, VerifyingKey};
 use tokio::sync::{broadcast, Mutex as AsyncMutex};
@@ -555,6 +555,19 @@ impl DaemonState {
                 }
             }
 
+            IpcRequest::RestoreAndExcludeQuarantine { id } => {
+                warn!(
+                    entry_id = %id,
+                    client_pid = ?peer.pid,
+                    "AUDIT: RestoreAndExcludeQuarantine requested"
+                );
+                let resp = self.execute_restore_and_exclude(id, peer).await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
             IpcRequest::DeleteQuarantine { id } => {
                 warn!(
                     entry_id = %id,
@@ -640,6 +653,113 @@ impl DaemonState {
         }
         info!("starting scheduled background signature update check");
         let _ = self.execute_update_check(true).await;
+    }
+
+    /// Checks whether a user-configured scheduled quick scan is due at the
+    /// current local wall-clock time and launches one if no other scan is active.
+    pub async fn try_run_scheduled_scan(
+        self: &Arc<Self>,
+        last_run_local: &mut Option<DateTime<Local>>,
+    ) {
+        let Ok(cfg) = self.current_config() else {
+            return;
+        };
+        let now_local = Local::now();
+        if !is_scheduled_scan_due(&cfg, now_local, *last_run_local) {
+            return;
+        }
+        if self.jobs.active_count() > 0 {
+            debug!("scheduled quick scan deferred because another scan is already active");
+            return;
+        }
+        let targets = match resolve_scan_targets(&[], ScanType::Quick) {
+            Ok(targets) => targets,
+            Err(err) => {
+                warn!(error = %err, "scheduled quick scan skipped: could not resolve targets");
+                return;
+            }
+        };
+        let (job_id, cancel_flag) = match self.jobs.register_job() {
+            Ok(pair) => pair,
+            Err(err) => {
+                warn!(error = %err, "scheduled quick scan could not register job");
+                return;
+            }
+        };
+
+        *last_run_local = Some(now_local);
+        info!(
+            %job_id,
+            hour = cfg.scheduled_scan_hour,
+            interval_days = cfg.scheduled_scan_interval_days,
+            target_count = targets.len(),
+            "starting scheduled automatic quick scan"
+        );
+        DeferredScanLaunch {
+            state: Arc::clone(self),
+            job_id,
+            targets,
+            scan_type: ScanType::Quick,
+            cancel_flag,
+        }
+        .spawn();
+    }
+
+    async fn execute_restore_and_exclude(
+        self: &Arc<Self>,
+        id: Uuid,
+        peer: PeerIdentity,
+    ) -> IpcResponse {
+        let vault = Arc::clone(&self.quarantine);
+        let pal = Arc::clone(&self.pal);
+        let engine = Arc::clone(&self.scan_engine);
+
+        let restore_res = tokio::task::spawn_blocking(move || {
+            let opts =
+                RestoreOptions::default().with_local_exclusion("user restored and excluded via UI");
+            let restored = vault.restore_file(pal.as_ref(), id, opts)?;
+            if let Ok(snap) = engine.snapshot() {
+                sync_local_exclusions_into_store(&vault, &snap.hash_store);
+            }
+            Ok::<_, S8Error>(restored)
+        })
+        .await;
+
+        let res = match restore_res {
+            Ok(Ok(res)) => res,
+            Ok(Err(err)) => {
+                return IpcResponse::Error {
+                    message: err.to_string(),
+                };
+            }
+            Err(err) => {
+                return IpcResponse::Error {
+                    message: format!("restore and exclude task failed: {err}"),
+                };
+            }
+        };
+
+        // Also persist the restored path into `config.excluded_paths` so YARA/heuristic
+        // detections do not re-quarantine it and the user can review/remove it in Settings.
+        if let Some(path_str) = res.restored_path.to_str() {
+            if let Ok(mut cfg) = self.current_config() {
+                let already_present = cfg
+                    .excluded_paths
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(path_str));
+                if !already_present && cfg.excluded_paths.len() < MAX_EXCLUDED_PATHS {
+                    cfg.excluded_paths.push(path_str.to_string());
+                    if cfg.validate().is_ok() {
+                        let _ = self.apply_config_update(cfg, peer).await;
+                    }
+                }
+            }
+        }
+
+        IpcResponse::Restored {
+            id: res.entry.id,
+            restored_path: res.restored_path,
+        }
     }
 
     async fn execute_update_check(self: &Arc<Self>, is_scheduled: bool) -> IpcResponse {
@@ -1163,6 +1283,26 @@ fn log_sensitive_config_audit(old: &AppConfig, new: &AppConfig, peer: PeerIdenti
             "AUDIT: cloud_query_scripts changed via IPC"
         );
     }
+    if old.excluded_paths != new.excluded_paths {
+        info!(
+            client_pid = ?peer.pid,
+            old_count = old.excluded_paths.len(),
+            new_count = new.excluded_paths.len(),
+            "AUDIT: scan exclusion list modified via IPC"
+        );
+    }
+    if old.scheduled_scan_enabled != new.scheduled_scan_enabled
+        || old.scheduled_scan_interval_days != new.scheduled_scan_interval_days
+        || old.scheduled_scan_hour != new.scheduled_scan_hour
+    {
+        info!(
+            client_pid = ?peer.pid,
+            enabled = new.scheduled_scan_enabled,
+            interval_days = new.scheduled_scan_interval_days,
+            hour = new.scheduled_scan_hour,
+            "AUDIT: scheduled scan settings modified via IPC"
+        );
+    }
     if old.cloud_endpoint_url != new.cloud_endpoint_url
         || old.update_manifest_url != new.update_manifest_url
     {
@@ -1339,6 +1479,28 @@ fn sync_local_exclusions_into_store(vault: &QuarantineVault, store: &SignatureHa
     }
 }
 
+/// Pure wall-clock predicate deciding whether a scheduled quick scan should fire
+/// during the current local hour.
+pub(crate) fn is_scheduled_scan_due(
+    cfg: &AppConfig,
+    now_local: DateTime<Local>,
+    last_run_local: Option<DateTime<Local>>,
+) -> bool {
+    if !cfg.scheduled_scan_enabled {
+        return false;
+    }
+    if now_local.hour() != u32::from(cfg.scheduled_scan_hour) {
+        return false;
+    }
+    match last_run_local {
+        None => true,
+        Some(prev) => {
+            let elapsed_days = (now_local.date_naive() - prev.date_naive()).num_days();
+            elapsed_days >= i64::from(cfg.scheduled_scan_interval_days.max(1))
+        }
+    }
+}
+
 #[cfg(windows)]
 fn default_platform() -> Arc<dyn PlatformSecurity> {
     Arc::new(s8guard_pal_win::WindowsPlatform::new())
@@ -1347,4 +1509,72 @@ fn default_platform() -> Arc<dyn PlatformSecurity> {
 #[cfg(not(windows))]
 fn default_platform() -> Arc<dyn PlatformSecurity> {
     Arc::new(s8guard_pal::StdTestPlatform::default())
+}
+
+#[cfg(test)]
+mod scheduled_scan_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn local_dt(y: i32, m: u32, d: u32, hour: u32, min: u32) -> DateTime<Local> {
+        Local
+            .with_ymd_and_hms(y, m, d, hour, min, 0)
+            .earliest()
+            .expect("valid test local datetime")
+    }
+
+    #[test]
+    fn scheduled_scan_predicate_respects_enabled_hour_and_interval() {
+        let mut cfg = AppConfig {
+            scheduled_scan_enabled: false,
+            scheduled_scan_hour: 3,
+            scheduled_scan_interval_days: 1,
+            ..AppConfig::default()
+        };
+
+        assert!(!is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 1, 3, 15),
+            None
+        ));
+
+        cfg.scheduled_scan_enabled = true;
+        assert!(!is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 1, 4, 0),
+            None
+        ));
+        assert!(is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 1, 3, 0),
+            None
+        ));
+
+        // Same day later in the same hour must not fire again.
+        let run1 = local_dt(2026, 5, 1, 3, 0);
+        assert!(!is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 1, 3, 30),
+            Some(run1)
+        ));
+        // Next day at 03:05 fires for daily schedule.
+        assert!(is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 2, 3, 5),
+            Some(run1)
+        ));
+
+        // Weekly schedule (7 days) skips day 2..7 and fires on day 8.
+        cfg.scheduled_scan_interval_days = 7;
+        assert!(!is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 7, 3, 0),
+            Some(run1)
+        ));
+        assert!(is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 8, 3, 0),
+            Some(run1)
+        ));
+    }
 }

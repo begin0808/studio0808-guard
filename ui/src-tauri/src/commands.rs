@@ -244,6 +244,22 @@ pub async fn restore_quarantine(
 }
 
 #[tauri::command]
+pub async fn restore_and_exclude_quarantine(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    id: String,
+) -> UiResult<String> {
+    let id = parse_uuid(&id)?;
+    match bridge
+        .request(&app, IpcRequest::RestoreAndExcludeQuarantine { id })
+        .await?
+    {
+        IpcResponse::Restored { restored_path, .. } => Ok(restored_path.display().to_string()),
+        other => Err(unexpected("Restored", &other)),
+    }
+}
+
+#[tauri::command]
 pub async fn delete_quarantine(
     app: AppHandle,
     bridge: State<'_, Bridge>,

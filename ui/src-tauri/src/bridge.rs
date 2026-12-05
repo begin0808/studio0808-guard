@@ -90,6 +90,14 @@ impl Bridge {
         let previous = self.inner.connected.swap(connected, Ordering::AcqRel);
         if previous != connected {
             let _ = app.emit(EVENT_CONNECTION, self.connection_state());
+            tray::set_tray_state(
+                app,
+                if connected {
+                    tray::TrayVisualState::Protected
+                } else {
+                    tray::TrayVisualState::Disconnected
+                },
+            );
         }
     }
 
@@ -130,15 +138,7 @@ impl Bridge {
                 tokio::select! {
                     ev = events.recv() => match ev {
                         Ok(ev) => {
-                            let urgent = matches!(
-                                &ev,
-                                s8guard_types::IpcEvent::ThreatDetected { .. }
-                            ) || matches!(
-                                &ev,
-                                s8guard_types::IpcEvent::ShieldAlert { action_taken, .. }
-                                if !action_taken.starts_with("usb_scan_clean:")
-                                    && action_taken != "usb_inserted_scanning"
-                            );
+                            let urgent = handle_tray_and_notifications(&app, &ev);
                             let _ = app.emit(EVENT_DAEMON, &ev);
                             if urgent {
                                 tray::show_main_window(&app);
@@ -227,5 +227,93 @@ impl Bridge {
                 tokio::time::sleep(SUPERVISOR_INTERVAL).await;
             }
         });
+    }
+}
+
+/// Updates the system tray shield state and dispatches Windows native Toast
+/// notifications for daemon push events. Returns `true` when the main window
+/// should also be woken to the foreground.
+fn handle_tray_and_notifications(app: &AppHandle, ev: &s8guard_types::IpcEvent) -> bool {
+    match ev {
+        s8guard_types::IpcEvent::ScanProgress { .. } => {
+            tray::set_tray_state(app, tray::TrayVisualState::Scanning);
+            false
+        }
+        s8guard_types::IpcEvent::ThreatDetected { report, .. } => {
+            tray::set_tray_state(app, tray::TrayVisualState::Threat);
+            let name = report
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("檔案");
+            tray::show_native_notification(
+                "Studio0808 Guard — 偵測到威脅",
+                &format!("掃描發現異常項目「{name}」，請立即開啟視窗處理。"),
+            );
+            true
+        }
+        s8guard_types::IpcEvent::ScanCompleted { summary } => {
+            if summary.threats_found > 0 || summary.suspicious_found > 0 {
+                tray::set_tray_state(app, tray::TrayVisualState::Threat);
+                tray::show_native_notification(
+                    "Studio0808 Guard — 掃描發現威脅",
+                    &format!(
+                        "共掃描 {} 個檔案，發現 {} 個惡意威脅、{} 個可疑項目。",
+                        summary.scanned_files, summary.threats_found, summary.suspicious_found
+                    ),
+                );
+            } else {
+                tray::set_tray_state(app, tray::TrayVisualState::Protected);
+                if !summary.cancelled
+                    && summary.scanned_files > 0
+                    && !tray::is_main_window_visible(app)
+                {
+                    tray::show_native_notification(
+                        "Studio0808 Guard — 背景掃描完成",
+                        &format!(
+                            "已安全完成 {} 個檔案檢查，未發現任何威脅。",
+                            summary.scanned_files
+                        ),
+                    );
+                }
+            }
+            false
+        }
+        s8guard_types::IpcEvent::ShieldAlert {
+            shield_type,
+            path,
+            action_taken,
+            ..
+        } => {
+            if action_taken == "usb_inserted_scanning" {
+                tray::set_tray_state(app, tray::TrayVisualState::Scanning);
+                false
+            } else if action_taken.starts_with("usb_scan_clean:") {
+                tray::set_tray_state(app, tray::TrayVisualState::Protected);
+                tray::show_native_notification(
+                    "Studio0808 Guard — 隨身碟掃描安全",
+                    &format!("裝置 {} 已檢查完畢，未發現威脅。", path.display()),
+                );
+                false
+            } else if action_taken.starts_with("usb_scan_threats:") {
+                tray::set_tray_state(app, tray::TrayVisualState::Threat);
+                tray::show_native_notification(
+                    "Studio0808 Guard — 隨身碟發現威脅！",
+                    &format!(
+                        "裝置 {} 偵測到惡意檔案，請立即開啟視窗檢視。",
+                        path.display()
+                    ),
+                );
+                true
+            } else {
+                tray::set_tray_state(app, tray::TrayVisualState::Threat);
+                tray::show_native_notification(
+                    "Studio0808 Guard — 即時防護攔截異常",
+                    &format!("{shield_type} 已攔截：{}", path.display()),
+                );
+                true
+            }
+        }
+        s8guard_types::IpcEvent::UpdateStatus { .. } => false,
     }
 }

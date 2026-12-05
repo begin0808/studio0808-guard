@@ -55,6 +55,7 @@ export const api = {
   quarantineFile: (path: string, threatName: string) =>
     call<QuarantineEntry>("quarantine_file", { path, threatName }),
   restoreQuarantine: (id: string) => call<string>("restore_quarantine", { id }),
+  restoreAndExcludeQuarantine: (id: string) => call<string>("restore_and_exclude_quarantine", { id }),
   deleteQuarantine: (id: string) => call<void>("delete_quarantine", { id }),
   checkAndApplyUpdates: () => call<UpdateOutcome>("check_and_apply_updates"),
   applyOfflineUpdate: (bundleDir: string) =>

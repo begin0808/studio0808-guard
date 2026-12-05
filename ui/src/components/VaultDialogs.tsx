@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { useState } from "react";
-import { Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { BadgeCheck, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import type { QuarantineEntry } from "../lib/types";
 import { useGuard } from "../state/GuardContext";
 import { Modal, SafeText } from "./common";
@@ -9,22 +9,32 @@ export function RestoreDialog({
   entry,
   onClose,
   dark,
+  exclude,
 }: {
   entry: QuarantineEntry | null;
   onClose: () => void;
   dark?: boolean;
+  exclude?: boolean;
 }) {
-  const { t, restoreEntry } = useGuard();
+  const { t, restoreEntry, restoreAndExcludeEntry } = useGuard();
   const [busy, setBusy] = useState(false);
   return (
     <Modal open={!!entry} onClose={busy ? () => undefined : onClose} dark={dark}>
       {entry && (
         <>
           <div className="flex items-center gap-3">
-            <RotateCcw className={dark ? "text-sky-400" : "text-sky-600"} />
-            <h3 className="text-lg font-semibold">{t("restoreTitle")}</h3>
+            {exclude ? (
+              <BadgeCheck className={dark ? "text-emerald-400" : "text-guard-green"} />
+            ) : (
+              <RotateCcw className={dark ? "text-sky-400" : "text-sky-600"} />
+            )}
+            <h3 className="text-lg font-semibold">
+              {exclude ? t("restoreExcludeTitle") : t("restoreTitle")}
+            </h3>
           </div>
-          <p className={`mt-3 text-sm ${dark ? "text-slate-300" : "text-slate-600"}`}>{t("restoreDesc")}</p>
+          <p className={`mt-3 text-sm ${dark ? "text-slate-300" : "text-slate-600"}`}>
+            {exclude ? t("restoreExcludeDesc") : t("restoreDesc")}
+          </p>
           <div
             className={`mt-4 rounded-lg p-3 text-xs ${dark ? "bg-slate-900/80 text-slate-300" : "bg-slate-50 text-slate-600"}`}
           >
@@ -47,14 +57,25 @@ export function RestoreDialog({
               disabled={busy}
               onClick={async () => {
                 setBusy(true);
-                const ok = await restoreEntry(entry.id);
+                const ok = exclude
+                  ? await restoreAndExcludeEntry(entry.id)
+                  : await restoreEntry(entry.id);
                 setBusy(false);
                 if (ok) onClose();
               }}
-              className="inline-flex items-center gap-2 rounded-full bg-sky-600 px-5 py-2 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-60"
+              className={[
+                "inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold text-white disabled:opacity-60",
+                exclude ? "bg-guard-green hover:bg-guard-green-dark" : "bg-sky-600 hover:bg-sky-500",
+              ].join(" ")}
             >
-              {busy ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
-              {t("restore")}
+              {busy ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : exclude ? (
+                <BadgeCheck size={14} />
+              ) : (
+                <RotateCcw size={14} />
+              )}
+              {exclude ? t("exclude") : t("restore")}
             </button>
           </div>
         </>

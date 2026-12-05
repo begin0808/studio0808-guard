@@ -25,6 +25,16 @@ pub const MIN_HEURISTIC_SENSITIVITY: u8 = 1;
 pub const DEFAULT_HEURISTIC_SENSITIVITY: u8 = 2;
 /// Maximum heuristic sensitivity level (aggressive).
 pub const MAX_HEURISTIC_SENSITIVITY: u8 = 3;
+/// Maximum number of user-configured scan exclusions (`v1.4.0`).
+pub const MAX_EXCLUDED_PATHS: usize = 64;
+/// Minimum scheduled scan interval in days.
+pub const MIN_SCHEDULED_SCAN_INTERVAL_DAYS: u8 = 1;
+/// Default scheduled scan interval in days (weekly).
+pub const DEFAULT_SCHEDULED_SCAN_INTERVAL_DAYS: u8 = 7;
+/// Maximum scheduled scan interval in days.
+pub const MAX_SCHEDULED_SCAN_INTERVAL_DAYS: u8 = 30;
+/// Default local hour for scheduled automatic quick scans (03:00).
+pub const DEFAULT_SCHEDULED_SCAN_HOUR: u8 = 3;
 
 /// Global configuration for Studio0808 Guard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +61,18 @@ pub struct AppConfig {
     /// Automatically scan newly inserted removable USB drives for USB worms and malware (default `true`).
     #[serde(default = "default_usb_shield_enabled")]
     pub usb_shield_enabled: bool,
+    /// User-trusted local files or directories excluded from scanning (max 64, `v1.4.0`).
+    #[serde(default)]
+    pub excluded_paths: Vec<String>,
+    /// Enable periodic automatic quick scans (`v1.4.0`).
+    #[serde(default)]
+    pub scheduled_scan_enabled: bool,
+    /// Days between scheduled quick scans (`1` = daily, `7` = weekly, `1..=30`).
+    #[serde(default = "default_scheduled_scan_interval_days")]
+    pub scheduled_scan_interval_days: u8,
+    /// Local wall-clock hour (`0..=23`) to trigger scheduled quick scans (default `3` = 03:00).
+    #[serde(default = "default_scheduled_scan_hour")]
+    pub scheduled_scan_hour: u8,
     /// Cloud SHA-256 reputation lookup endpoint URL.
     pub cloud_endpoint_url: String,
     /// Signed update manifest URL.
@@ -127,6 +149,14 @@ fn default_usb_shield_enabled() -> bool {
     true
 }
 
+fn default_scheduled_scan_interval_days() -> u8 {
+    DEFAULT_SCHEDULED_SCAN_INTERVAL_DAYS
+}
+
+fn default_scheduled_scan_hour() -> u8 {
+    DEFAULT_SCHEDULED_SCAN_HOUR
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -140,6 +170,10 @@ impl Default for AppConfig {
             canary_shield_enabled: false,
             behavior_shield_enabled: false,
             usb_shield_enabled: true,
+            excluded_paths: Vec::new(),
+            scheduled_scan_enabled: false,
+            scheduled_scan_interval_days: DEFAULT_SCHEDULED_SCAN_INTERVAL_DAYS,
+            scheduled_scan_hour: DEFAULT_SCHEDULED_SCAN_HOUR,
             cloud_endpoint_url: "https://api.studio0808.dev/guard/v1/reputation".to_string(),
             update_manifest_url: "https://begin0808.github.io/studio0808-guard/guard/manifest.json"
                 .to_string(),
@@ -200,6 +234,32 @@ impl AppConfig {
             )));
         }
 
+        if !(MIN_SCHEDULED_SCAN_INTERVAL_DAYS..=MAX_SCHEDULED_SCAN_INTERVAL_DAYS)
+            .contains(&self.scheduled_scan_interval_days)
+        {
+            return Err(S8Error::InvalidConfig(format!(
+                "scheduled_scan_interval_days must be between {MIN_SCHEDULED_SCAN_INTERVAL_DAYS} and {MAX_SCHEDULED_SCAN_INTERVAL_DAYS}, got {}",
+                self.scheduled_scan_interval_days
+            )));
+        }
+
+        if self.scheduled_scan_hour > 23 {
+            return Err(S8Error::InvalidConfig(format!(
+                "scheduled_scan_hour must be between 0 and 23, got {}",
+                self.scheduled_scan_hour
+            )));
+        }
+
+        if self.excluded_paths.len() > MAX_EXCLUDED_PATHS {
+            return Err(S8Error::InvalidConfig(format!(
+                "excluded_paths cannot exceed {MAX_EXCLUDED_PATHS} entries, got {}",
+                self.excluded_paths.len()
+            )));
+        }
+        for raw in &self.excluded_paths {
+            validate_excluded_path(raw)?;
+        }
+
         if !self.offline_mode {
             validate_endpoint_url("cloud_endpoint_url", &self.cloud_endpoint_url)?;
             validate_endpoint_url("update_manifest_url", &self.update_manifest_url)?;
@@ -228,5 +288,46 @@ fn validate_endpoint_url(field_name: &str, url: &str) -> Result<(), S8Error> {
         )));
     }
 
+    Ok(())
+}
+
+fn validate_excluded_path(raw: &str) -> Result<(), S8Error> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 1024 || trimmed.contains('\0') {
+        return Err(S8Error::InvalidConfig(
+            "excluded path must be a non-empty local path".to_string(),
+        ));
+    }
+    if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return Err(S8Error::InvalidConfig(format!(
+            "excluded path must not be a UNC or device path: {trimmed}"
+        )));
+    }
+    // Reject path traversal segments.
+    for seg in trimmed.split(['\\', '/']) {
+        if seg == ".." {
+            return Err(S8Error::InvalidConfig(format!(
+                "excluded path must not contain '..' traversal: {trimmed}"
+            )));
+        }
+    }
+    let bytes = trimmed.as_bytes();
+    let is_win_abs = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    let is_unix_abs = trimmed.starts_with('/');
+    if !is_win_abs && !is_unix_abs {
+        return Err(S8Error::InvalidConfig(format!(
+            "excluded path must be an absolute local path: {trimmed}"
+        )));
+    }
+    // Refuse excluding an entire drive root (e.g. `C:\` or `/`) to prevent accidental total blindness.
+    let without_trailing = trimmed.trim_end_matches(['\\', '/']);
+    if without_trailing.is_empty() || (without_trailing.len() == 2 && bytes[1] == b':') {
+        return Err(S8Error::InvalidConfig(format!(
+            "cannot exclude an entire root drive: {trimmed}"
+        )));
+    }
     Ok(())
 }

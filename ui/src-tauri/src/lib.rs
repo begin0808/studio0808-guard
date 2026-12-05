@@ -69,6 +69,7 @@ pub fn run() -> ExitCode {
             commands::list_quarantine,
             commands::quarantine_file,
             commands::restore_quarantine,
+            commands::restore_and_exclude_quarantine,
             commands::delete_quarantine,
             commands::check_and_apply_updates,
             commands::apply_offline_update,

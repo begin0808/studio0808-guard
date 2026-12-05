@@ -184,6 +184,23 @@
       border: 1px solid var(--border-moss);
       box-shadow: var(--shadow-sm);
     }
+    .lang-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--forest-deep);
+      background: var(--surface);
+      border: 1px solid var(--border-moss);
+      border-radius: var(--r-pill);
+      padding: 5px 12px;
+      cursor: pointer;
+      box-shadow: var(--shadow-sm);
+      transition: background-color var(--t-fast), color var(--t-fast);
+    }
+    .lang-btn:hover { background: var(--forest); color: #FFFFFF; border-color: var(--forest); }
 
     .menu-toggle {
       display: none;
@@ -457,16 +474,17 @@
             </svg>
           </span>
           <span>Studio0808 Guard</span>
-          <span class="brand-tag">開源免費</span>
+          <span class="brand-tag" data-i18n="brandTag">開源免費</span>
         </a>
 
         <nav class="nav-links" aria-label="主導覽列">
-          <a href="./#preview">介面預覽</a>
-          <a href="./#features">核心防線</a>
-          <a href="./changelog.html" class="active" aria-current="page">版本說明</a>
-          <a href="./#signatures">病毒碼更新站</a>
-          <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md">使用手冊</a>
-          <a href="https://github.com/begin0808/studio0808-guard">原始碼庫</a>
+          <a href="./#preview" data-i18n="navPreview">介面預覽</a>
+          <a href="./#features" data-i18n="navFeatures">核心防線</a>
+          <a href="./changelog.html" class="active" aria-current="page" data-i18n="navChangelog">版本說明</a>
+          <a href="./#signatures" data-i18n="navSigs">病毒碼更新站</a>
+          <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md" data-i18n="navManual">使用手冊</a>
+          <a href="https://github.com/begin0808/studio0808-guard" data-i18n="navRepo">原始碼庫</a>
+          <button type="button" class="lang-btn" data-lang-toggle aria-label="Switch language">EN</button>
         </nav>
 
         <button id="menu-toggle" class="menu-toggle" type="button" aria-label="開啟導覽選單" aria-expanded="false" aria-controls="mobile-drawer">
@@ -480,12 +498,13 @@
 
       <nav id="mobile-drawer" class="mobile-drawer" aria-label="行動裝置導覽列">
         <div class="mobile-drawer-inner">
-          <a href="./">返回官網首頁</a>
-          <a href="./#preview">介面預覽</a>
-          <a href="./#features">核心防線</a>
-          <a href="./changelog.html" class="active">版本說明</a>
-          <a href="./#signatures">病毒碼更新站</a>
-          <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md">使用手冊</a>
+          <a href="./" data-i18n="backHome">返回官網首頁</a>
+          <a href="./#preview" data-i18n="navPreview">介面預覽</a>
+          <a href="./#features" data-i18n="navFeatures">核心防線</a>
+          <a href="./changelog.html" class="active" data-i18n="navChangelog">版本說明</a>
+          <a href="./#signatures" data-i18n="navSigs">病毒碼更新站</a>
+          <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md" data-i18n="navManual">使用手冊</a>
+          <button type="button" class="lang-btn" data-lang-toggle style="margin-top:4px;justify-content:center;">EN</button>
         </div>
       </nav>
     </div>
@@ -498,12 +517,13 @@
           <line x1="19" y1="12" x2="5" y2="12" />
           <polyline points="12 19 5 12 12 5" />
         </svg>
-        <span>返回官網首頁</span>
+        <span data-i18n="backHome">返回官網首頁</span>
       </a>
-      <h1>版本功能與更新說明</h1>
-      <p class="subtitle">完整紀錄 Studio0808 Guard 每個正式版本的新增功能、介面優化與安全修正，方便快速掌握歷代演進。</p>
+      <h1 data-i18n="pageTitle">版本功能與更新說明</h1>
+      <p class="subtitle" data-i18n="pageSub">完整紀錄 Studio0808 Guard 每個正式版本的新增功能、介面優化與安全修正，方便快速掌握歷代演進。</p>
       <div class="ver-jumps" aria-label="快速跳至版本">
-        <a class="ver-jump latest" href="#v1.3.0">v1.3.0（最新）</a>
+        <a class="ver-jump latest" href="#v1.4.0" data-i18n="jumpLatest">v1.4.0（最新）</a>
+        <a class="ver-jump" href="#v1.3.0">v1.3.0</a>
         <a class="ver-jump" href="#v1.2.0">v1.2.0</a>
         <a class="ver-jump" href="#v1.1.0">v1.1.0</a>
         <a class="ver-jump" href="#v0.1.0">v0.1.0</a>
@@ -511,14 +531,55 @@
     </section>
 
     <section class="timeline" aria-label="歷代版本紀錄">
+      <!-- v1.4.0 -->
+      <article id="v1.4.0" class="release-card is-latest">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v1.4.0</span>
+            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
+            <span class="rel-date" data-i18n="date140">2026 年 12 月 6 日</span>
+            <div class="rel-headline" data-i18n="hl140">排程自動掃描、排除清單、還原並排除、系統匣變色與 Windows 原生通知</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v1.4.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.4.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span class="rel-dl-text" data-i18n="dl140">下載 v1.4.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c140_1t">排程定期自動快速掃描</strong><span data-i18n="c140_1d">：可在「防護設定」開啟每天、每 3 天或每週於指定本機時段自動執行背景健檢；若當時已有掃描進行將自動順延，不干擾使用。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c140_2t">圖形化掃描排除清單與隔離區「還原並排除」</strong><span data-i18n="c140_2d">：可在「防護設定」新增或移除信任資料夾與檔案（最多 64 筆，嚴格路徑邊界比對並禁止排除整個磁碟根目錄）；隔離保險箱正式啟用「還原並排除」，一鍵還原同時寫入雜湊與路徑排除。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c140_3t">系統匣四色動態盾牌與 Windows 原生通知</strong><span data-i18n="c140_3d">：系統列圖示即時變色顯示狀態（綠＝防護中、藍＝掃描中、紅＝偵測威脅、灰＝連線中），隨身碟掃描結果、背景排程掃描與威脅攔截全面整合 Windows 原生 Toast 通知。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c140_4t">擴充精選 YARA-X 惡意規則庫</strong><span data-i18n="c140_4d">：新增針對 .lnk 隱蔽腳本釣魚捷徑、OneNote 內嵌腳本誘餌與 DPAPI／加密貨幣錢包竊密外傳的高精度偵測規則，全數通過零誤報與自檢測試。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-imp" data-i18n="tagImp">優化</span>
+            <div class="change-body"><strong data-i18n="c140_5t">官網雙語切換（繁體中文 / English）</strong><span data-i18n="c140_5d">：官方首頁與版本說明頁支援一鍵切換繁體中文與英文介面並自動記憶偏好，方便全球開源社群閱讀。</span></div>
+          </li>
+        </ul>
+      </article>
+
       <!-- v1.3.0 -->
-      <article id="v1.3.0" class="release-card is-latest">
+      <article id="v1.3.0" class="release-card">
         <div class="rel-header">
           <div class="rel-title-group">
             <span class="rel-ver">v1.3.0</span>
-            <span class="rel-badge">最新版本</span>
-            <span class="rel-date">2026 年 12 月 6 日</span>
-            <div class="rel-headline">隨身碟插入自動掃描、檔案總管右鍵掃描與主程式自動版本檢查</div>
+            <span class="rel-date" data-i18n="date130">2026 年 12 月 6 日</span>
+            <div class="rel-headline" data-i18n="hl130">隨身碟插入自動掃描、檔案總管右鍵掃描與主程式自動版本檢查</div>
           </div>
           <a class="rel-dl" data-release-tag="v1.3.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.3.0">
             <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -670,12 +731,12 @@
 
   <footer>
     <div class="container foot-row">
-      <div>Studio0808 Guard · 採用 <strong>MPL-2.0</strong> 開源授權 · 以 Rust 安全核心打造</div>
+      <div data-i18n="footCopy">Studio0808 Guard · 採用 MPL-2.0 開源授權 · 以 Rust 安全核心打造</div>
       <div class="foot-links">
-        <a href="./">官網首頁</a>
-        <a href="https://github.com/begin0808/studio0808-guard">原始碼庫</a>
-        <a href="https://github.com/begin0808/studio0808-guard/releases">版本下載</a>
-        <a href="https://github.com/begin0808/studio0808-guard/issues">誤報申訴</a>
+        <a href="./" data-i18n="footHome">官網首頁</a>
+        <a href="https://github.com/begin0808/studio0808-guard" data-i18n="navRepo">原始碼庫</a>
+        <a href="https://github.com/begin0808/studio0808-guard/releases" data-i18n="footReleases">版本下載</a>
+        <a href="https://github.com/begin0808/studio0808-guard/issues" data-i18n="footIssues">誤報申訴</a>
       </div>
     </div>
   </footer>
@@ -683,6 +744,100 @@
   <script>
     (function () {
       "use strict";
+
+      var EN = {
+        brandTag: "Free & Open Source",
+        navPreview: "Interface",
+        navFeatures: "Protection",
+        navChangelog: "Changelog",
+        navSigs: "Signature Feed",
+        navManual: "User Manual",
+        navRepo: "GitHub",
+        backHome: "Back to Homepage",
+        pageTitle: "Release Notes & Changelog",
+        pageSub: "Full history of new features, UI improvements, and security fixes across every official Studio0808 Guard release.",
+        jumpLatest: "v1.4.0 (Latest)",
+        latestBadge: "Latest",
+        tagNew: "New",
+        tagImp: "Improved",
+        date140: "Dec 6, 2026",
+        hl140: "Scheduled Auto Scans, Scan Exclusions, Restore & Exclude, Dynamic Tray Icons & Native Toast Notifications",
+        dl140: "Download v1.4.0 Installer",
+        c140_1t: "Scheduled Automatic Quick Scans",
+        c140_1d: ": Configure daily, every-3-days, or weekly automatic background quick scans at your preferred local hour in Protection Settings; defers cleanly if another scan is running.",
+        c140_2t: "Graphical Scan Exclusions & Vault Restore-and-Exclude",
+        c140_2d: ": Add or remove trusted folders/files (up to 64 entries with strict path-boundary matching, blocking whole drive roots). Vault now enables one-click Restore & Exclude (persisting both hash and path exclusions).",
+        c140_3t: "4-Color Dynamic Tray Shield & Windows Native Toasts",
+        c140_3d: ": Tray icon reflects live state (Green = Protected, Blue = Scanning, Red = Threat, Gray = Connecting) and delivers native Windows Toast notifications for USB scans, background scheduled scans, and shield blocks.",
+        c140_4t: "Expanded Curated YARA-X Ruleset",
+        c140_4d: ": Added precision rules for hidden-script .lnk phishing launchers, OneNote embedded script lures, and DPAPI/crypto-wallet infostealers with zero-FP regression tests.",
+        c140_5t: "Bilingual Website (繁體中文 / English)",
+        c140_5d: ": One-click language switcher across the homepage and changelog with saved preference.",
+        date130: "Dec 6, 2026",
+        hl130: "Auto-Scan USB Drives, Windows Explorer Context Menu Scan & Offline-Safe App Update Check",
+        footCopy: "Studio0808 Guard · Licensed under MPL-2.0 · Built with Rust",
+        footHome: "Homepage",
+        footReleases: "Releases",
+        footIssues: "Report False Positive"
+      };
+
+      var lang = "zh";
+      try {
+        if (localStorage.getItem("s8guard-site-lang") === "en") lang = "en";
+      } catch (_) {}
+
+      var i18nNodes = document.querySelectorAll("[data-i18n]");
+      for (var n = 0; n < i18nNodes.length; n++) {
+        i18nNodes[n].setAttribute("data-zh", i18nNodes[n].textContent);
+      }
+
+      var releaseAssets = Object.create(null);
+
+      function renderReleaseButtons() {
+        var links = document.querySelectorAll("a[data-release-tag]");
+        for (var j = 0; j < links.length; j++) {
+          var link = links[j];
+          var tag = link.getAttribute("data-release-tag");
+          var asset = tag ? releaseAssets[tag] : null;
+          if (asset) {
+            link.href = asset.browser_download_url;
+            var label = link.querySelector(".rel-dl-text");
+            var mb = asset.size
+              ? (lang === "en"
+                ? " (" + (asset.size / (1024 * 1024)).toFixed(1) + " MB)"
+                : "（" + (asset.size / (1024 * 1024)).toFixed(1) + " MB）")
+              : "";
+            if (label) label.textContent = (lang === "en" ? "Download " : "直接下載 ") + tag + mb;
+          }
+        }
+      }
+
+      function applyLang(next) {
+        lang = next === "en" ? "en" : "zh";
+        try { localStorage.setItem("s8guard-site-lang", lang); } catch (_) {}
+        document.documentElement.lang = lang === "en" ? "en" : "zh-Hant";
+        document.title = lang === "en"
+          ? "Release Notes & Changelog — Studio0808 Guard"
+          : "版本功能與更新說明 — Studio0808 Guard";
+        for (var i = 0; i < i18nNodes.length; i++) {
+          var el = i18nNodes[i];
+          var key = el.getAttribute("data-i18n");
+          el.textContent = (lang === "en" && EN[key]) ? EN[key] : (el.getAttribute("data-zh") || "");
+        }
+        var toggles = document.querySelectorAll("[data-lang-toggle]");
+        for (var t = 0; t < toggles.length; t++) {
+          toggles[t].textContent = lang === "en" ? "繁中" : "EN";
+        }
+        renderReleaseButtons();
+      }
+
+      var langBtns = document.querySelectorAll("[data-lang-toggle]");
+      for (var b = 0; b < langBtns.length; b++) {
+        langBtns[b].addEventListener("click", function () {
+          applyLang(lang === "en" ? "zh" : "en");
+        });
+      }
+      applyLang(lang);
 
       // 1. Mobile drawer toggle
       var menuToggle = document.getElementById("menu-toggle");
@@ -711,7 +866,6 @@
         .then(function (r) { if (!r.ok) throw new Error("fetch failed"); return r.json(); })
         .then(function (list) {
           if (!Array.isArray(list)) return;
-          var byTag = Object.create(null);
           for (var i = 0; i < list.length; i++) {
             var rel = list[i];
             if (!rel || rel.draft || typeof rel.tag_name !== "string") continue;
@@ -720,20 +874,9 @@
               return a && typeof a.name === "string" && /-setup\.exe$/i.test(a.name) &&
                 typeof a.browser_download_url === "string" && a.browser_download_url.indexOf(ALLOWED_PREFIX) === 0;
             });
-            if (setup) byTag[rel.tag_name] = setup;
+            if (setup) releaseAssets[rel.tag_name] = setup;
           }
-          var links = document.querySelectorAll("a[data-release-tag]");
-          for (var j = 0; j < links.length; j++) {
-            var link = links[j];
-            var tag = link.getAttribute("data-release-tag");
-            var asset = tag ? byTag[tag] : null;
-            if (asset) {
-              link.href = asset.browser_download_url;
-              var label = link.querySelector(".rel-dl-text");
-              var mb = asset.size ? "（" + (asset.size / (1024 * 1024)).toFixed(1) + " MB）" : "";
-              if (label) label.textContent = "直接下載 " + tag + mb;
-            }
-          }
+          renderReleaseButtons();
         })
         .catch(function () {
           // Graceful fallback: links stay pointing to GitHub release tag pages

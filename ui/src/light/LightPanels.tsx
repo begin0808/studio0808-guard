@@ -15,7 +15,9 @@ import {
   Database,
   ExternalLink,
   FileKey2,
+  FilePlus2,
   FolderInput,
+  FolderPlus,
   Gauge,
   Info,
   KeyRound,
@@ -128,7 +130,16 @@ export function SensitivityPicker({ value, onChange }: { value: number; onChange
 }
 
 export function ProtectionPanel() {
-  const { t, config, patchConfig, saveConfig, connected, status } = useGuard();
+  const {
+    t,
+    config,
+    patchConfig,
+    saveConfig,
+    addExclusionPaths,
+    removeExclusionPath,
+    connected,
+    status,
+  } = useGuard();
   const [limitsDraft, setLimitsDraft] = useState<Pick<
     AppConfig,
     "max_file_size_mb" | "max_archive_depth" | "max_archive_extract_mb"
@@ -245,6 +256,119 @@ export function ProtectionPanel() {
             />
           }
         />
+      </Section>
+
+      {/* Scheduled automatic quick scan (v1.4.0) */}
+      <Section title={t("scheduleTitle")} icon={<Clock size={16} className="text-guard-green" />}>
+        <p className="mb-2 text-xs text-slate-500">{t("scheduleDesc")}</p>
+        <SettingRow
+          title={t("scheduleEnable")}
+          desc={t("scheduleEnableDesc")}
+          control={
+            <Toggle
+              label={t("scheduleEnable")}
+              checked={!!cfg?.scheduled_scan_enabled}
+              disabled={!connected || !cfg}
+              onChange={(v) => void patchConfig({ scheduled_scan_enabled: v })}
+            />
+          }
+        />
+        {cfg && (
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-slate-600">
+              <span>{t("scheduleInterval")}</span>
+              <select
+                value={cfg.scheduled_scan_interval_days ?? 7}
+                disabled={!connected || !cfg.scheduled_scan_enabled}
+                onChange={(e) =>
+                  void patchConfig({ scheduled_scan_interval_days: Number(e.target.value) })
+                }
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-guard-green focus:outline-none disabled:opacity-50"
+              >
+                <option value={1}>{t("scheduleDaily")}</option>
+                <option value={3}>{t("scheduleEvery3Days")}</option>
+                <option value={7}>{t("scheduleWeekly")}</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-slate-600">
+              <span>{t("scheduleHour")}</span>
+              <select
+                value={cfg.scheduled_scan_hour ?? 3}
+                disabled={!connected || !cfg.scheduled_scan_enabled}
+                onChange={(e) => void patchConfig({ scheduled_scan_hour: Number(e.target.value) })}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-800 focus:border-guard-green focus:outline-none disabled:opacity-50"
+              >
+                {Array.from({ length: 24 }, (_, h) => (
+                  <option key={h} value={h}>
+                    {String(h).padStart(2, "0")}:00
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+      </Section>
+
+      {/* Graphical scan exclusions manager (v1.4.0) */}
+      <Section title={t("exclusionsTitle")} icon={<BadgeCheck size={16} className="text-guard-green" />}>
+        <p className="text-xs leading-relaxed text-slate-500">{t("exclusionsDesc")}</p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-slate-500">
+            {t("exclusionsCount", {
+              n: cfg?.excluded_paths?.length ?? 0,
+              max: CONFIG_LIMITS.maxExcludedPaths,
+            })}
+          </span>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!connected || !cfg}
+              onClick={() => void addExclusionPaths("folders")}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-guard-green hover:text-guard-green disabled:opacity-40"
+            >
+              <FolderPlus size={14} />
+              {t("exclusionsAddFolder")}
+            </button>
+            <button
+              type="button"
+              disabled={!connected || !cfg}
+              onClick={() => void addExclusionPaths("files")}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-guard-green hover:text-guard-green disabled:opacity-40"
+            >
+              <FilePlus2 size={14} />
+              {t("exclusionsAddFile")}
+            </button>
+          </div>
+        </div>
+        {(cfg?.excluded_paths?.length ?? 0) === 0 ? (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 py-5 text-center text-xs text-slate-400">
+            {t("exclusionsEmpty")}
+          </div>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {(cfg?.excluded_paths ?? []).map((item) => (
+              <li
+                key={item}
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2"
+              >
+                <SafeText
+                  text={item}
+                  title
+                  className="selectable min-w-0 flex-1 truncate font-mono text-xs text-slate-700"
+                />
+                <button
+                  type="button"
+                  disabled={!connected}
+                  onClick={() => void removeExclusionPath(item)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 text-xs text-slate-500 transition hover:border-rose-300 hover:text-rose-600 disabled:opacity-40"
+                >
+                  <Trash2 size={12} />
+                  {t("exclusionsRemove")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </Section>
 
       {/* Advanced scan & archive safety limits (unified from former dark Policy view) */}
@@ -426,6 +550,7 @@ export function VaultPanel() {
   const { t, quarantine } = useGuard();
   const [query, setQuery] = useState("");
   const [restoring, setRestoring] = useState<QuarantineEntry | null>(null);
+  const [excluding, setExcluding] = useState<QuarantineEntry | null>(null);
   const [shredding, setShredding] = useState<QuarantineEntry | null>(null);
 
   const filtered = useMemo(() => {
@@ -501,9 +626,9 @@ export function VaultPanel() {
                   </button>
                   <button
                     type="button"
-                    disabled
+                    onClick={() => setExcluding(e)}
                     title={t("excludeUnavailable")}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-100 px-3 py-1.5 text-xs text-slate-300"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:border-guard-green hover:text-guard-green"
                   >
                     <BadgeCheck size={13} />
                     {t("exclude")}
@@ -523,6 +648,7 @@ export function VaultPanel() {
         </ul>
       )}
       <RestoreDialog entry={restoring} onClose={() => setRestoring(null)} />
+      <RestoreDialog entry={excluding} exclude onClose={() => setExcluding(null)} />
       <ShredDialog entry={shredding} onClose={() => setShredding(null)} />
     </div>
   );

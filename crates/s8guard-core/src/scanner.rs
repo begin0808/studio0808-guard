@@ -321,6 +321,10 @@ impl ScanEngine {
             }
         }
 
+        if is_path_excluded(path, &snap.config.excluded_paths) {
+            return build_report(path_buf, 0, None, started, ScanVerdict::Clean);
+        }
+
         let mut file = match self.pal.open_safe_readonly(path) {
             Ok(file) => file,
             Err(err) => {
@@ -755,6 +759,10 @@ impl ScanEngine {
                     break;
                 }
 
+                if is_path_excluded(root, &snap.config.excluded_paths) {
+                    continue;
+                }
+
                 // Anti-LPE/Anti-symlink guard on the root itself before descending.
                 match self.pal.is_reparse_or_symlink(root) {
                     Ok(true) => {
@@ -779,6 +787,9 @@ impl ScanEngine {
                     .filter_entry(|e| {
                         if e.depth() == 0 {
                             return true;
+                        }
+                        if is_path_excluded(e.path(), &snap.config.excluded_paths) {
+                            return false;
                         }
                         if e.file_type().is_dir()
                             && matches!(self.pal.is_reparse_or_symlink(e.path()), Ok(true))
@@ -1202,4 +1213,108 @@ fn duration_ms_u64(duration: Duration) -> u64 {
 
 fn snapshot_lock_err() -> S8Error {
     S8Error::Engine("internal EngineSnapshot synchronization lock poisoned".to_string())
+}
+
+/// Normalizes a filesystem path into a canonical forward-slash representation
+/// for safe prefix-boundary exclusion matching.
+fn normalize_exclusion_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let without_verbatim = trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed);
+    let mut normalized = without_verbatim.replace('\\', "/");
+    while normalized.len() > 1 && normalized.ends_with('/') {
+        // Keep drive roots such as `C:/` intact if ever supplied.
+        if normalized.len() == 3 && normalized.as_bytes().get(1) == Some(&b':') {
+            break;
+        }
+        normalized.pop();
+    }
+    #[cfg(windows)]
+    {
+        normalized.make_ascii_lowercase();
+    }
+    normalized
+}
+
+/// Returns `true` when `path` equals or resides inside any configured exclusion
+/// entry, strictly enforcing path-separator boundaries so `C:\Dev` never matches
+/// `C:\DevTools`.
+pub(crate) fn is_path_excluded(path: &Path, excluded_paths: &[String]) -> bool {
+    if excluded_paths.is_empty() {
+        return false;
+    }
+    let Some(target_str) = path.to_str() else {
+        return false;
+    };
+    let target = normalize_exclusion_key(target_str);
+    if target.is_empty() {
+        return false;
+    }
+
+    for raw_excl in excluded_paths {
+        let excl = normalize_exclusion_key(raw_excl);
+        if excl.is_empty() {
+            continue;
+        }
+        if target == excl {
+            return true;
+        }
+        if target.len() > excl.len()
+            && target.starts_with(&excl)
+            && target.as_bytes().get(excl.len()) == Some(&b'/')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod exclusion_tests {
+    use super::*;
+
+    #[test]
+    fn path_exclusion_respects_directory_boundaries() {
+        let exclusions = vec![
+            r"C:\Dev\Projects".to_string(),
+            r"D:\Tools\safe.exe".to_string(),
+        ];
+
+        assert!(is_path_excluded(Path::new(r"C:\Dev\Projects"), &exclusions));
+        assert!(is_path_excluded(
+            Path::new(r"C:\Dev\Projects\app\main.exe"),
+            &exclusions
+        ));
+        assert!(is_path_excluded(
+            Path::new(r"\\?\C:\Dev\Projects\sub.dll"),
+            &exclusions
+        ));
+        assert!(is_path_excluded(
+            Path::new(r"D:\Tools\safe.exe"),
+            &exclusions
+        ));
+
+        // Sibling prefix must NOT match.
+        assert!(!is_path_excluded(
+            Path::new(r"C:\Dev\Projects2\evil.exe"),
+            &exclusions
+        ));
+        assert!(!is_path_excluded(
+            Path::new(r"D:\Tools\safe.exe.bat"),
+            &exclusions
+        ));
+        assert!(!is_path_excluded(
+            Path::new(r"C:\Users\alice\Downloads\file.exe"),
+            &exclusions
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn path_exclusion_is_case_and_slash_insensitive_on_windows() {
+        let exclusions = vec![r"C:\Dev\MyApp\".to_string()];
+        assert!(is_path_excluded(
+            Path::new("c:/dev/myapp/bin/test.exe"),
+            &exclusions
+        ));
+    }
 }

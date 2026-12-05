@@ -16,6 +16,7 @@
     "allow-list-quarantine",
     "allow-quarantine-file",
     "allow-restore-quarantine",
+    "allow-restore-and-exclude-quarantine",
     "allow-delete-quarantine",
     "allow-check-and-apply-updates",
     "allow-apply-offline-update",

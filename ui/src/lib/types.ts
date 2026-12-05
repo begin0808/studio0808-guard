@@ -76,6 +76,10 @@ export interface AppConfig {
   realtime_hot_folders_enabled: boolean;
   canary_shield_enabled: boolean;
   usb_shield_enabled?: boolean;
+  excluded_paths?: string[];
+  scheduled_scan_enabled?: boolean;
+  scheduled_scan_interval_days?: number;
+  scheduled_scan_hour?: number;
   cloud_endpoint_url: string;
   update_manifest_url: string;
 }
@@ -85,6 +89,7 @@ export const CONFIG_LIMITS = {
   maxFileSizeMb: 4096,
   maxArchiveDepth: 5,
   maxArchiveExtractMb: 512,
+  maxExcludedPaths: 64,
 } as const;
 
 export type IpcEvent =

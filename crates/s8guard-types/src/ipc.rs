@@ -49,6 +49,9 @@ pub enum IpcRequest {
     RestoreQuarantine {
         id: Uuid,
     },
+    RestoreAndExcludeQuarantine {
+        id: Uuid,
+    },
     DeleteQuarantine {
         id: Uuid,
     },

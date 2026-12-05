@@ -15,6 +15,7 @@ const APP_COMMANDS: &[&str] = &[
     "list_quarantine",
     "quarantine_file",
     "restore_quarantine",
+    "restore_and_exclude_quarantine",
     "delete_quarantine",
     "check_and_apply_updates",
     "apply_offline_update",

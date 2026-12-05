@@ -119,7 +119,10 @@ interface GuardActions {
   ignoreThreat: (key: string) => void;
   clearResolvedThreats: () => void;
   restoreEntry: (id: string) => Promise<boolean>;
+  restoreAndExcludeEntry: (id: string) => Promise<boolean>;
   deleteEntry: (id: string) => Promise<boolean>;
+  addExclusionPaths: (mode: "folders" | "files") => Promise<void>;
+  removeExclusionPath: (path: string) => Promise<void>;
   checkUpdates: () => Promise<void>;
   importOfflineBundle: () => Promise<void>;
   checkAppUpdate: (silent?: boolean) => Promise<void>;
@@ -640,6 +643,74 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     [toast, toastError],
   );
 
+  const restoreAndExcludeEntry = useCallback(
+    async (id: string) => {
+      try {
+        const restored = await api.restoreAndExcludeQuarantine(id);
+        setQuarantine((q) => q.filter((e) => e.id !== id));
+        toast("success", tNow("restoredExcludedToast", { path: safeDisplay(restored) }));
+        void refreshConfig();
+        return true;
+      } catch (err) {
+        toastError(err);
+        return false;
+      }
+    },
+    [toast, toastError, refreshConfig],
+  );
+
+  const addExclusionPaths = useCallback(
+    async (mode: "folders" | "files") => {
+      const base = configRef.current;
+      if (!base) {
+        toast("error", tNow("statusDisconnected"));
+        return;
+      }
+      const existing = base.excluded_paths ?? [];
+      if (existing.length >= 64) {
+        toast("warn", tNow("exclusionsLimit"));
+        return;
+      }
+      try {
+        const picked = await openDialog({
+          directory: mode === "folders",
+          multiple: true,
+          title: mode === "folders" ? tNow("exclusionsAddFolder") : tNow("exclusionsAddFile"),
+        });
+        if (!picked) return;
+        const raw = Array.isArray(picked) ? picked : [picked];
+        const next = [...existing];
+        let added = 0;
+        for (const p of raw) {
+          const trimmed = p.trim();
+          if (!trimmed) continue;
+          if (next.some((cur) => cur.toLowerCase() === trimmed.toLowerCase())) continue;
+          if (next.length >= 64) break;
+          next.push(trimmed);
+          added += 1;
+        }
+        if (added === 0) {
+          toast("info", tNow("exclusionsDuplicate"));
+          return;
+        }
+        await patchConfig({ excluded_paths: next });
+      } catch (err) {
+        toastError(err);
+      }
+    },
+    [patchConfig, toast, toastError],
+  );
+
+  const removeExclusionPath = useCallback(
+    async (target: string) => {
+      const base = configRef.current;
+      if (!base) return;
+      const next = (base.excluded_paths ?? []).filter((p) => p !== target);
+      await patchConfig({ excluded_paths: next });
+    },
+    [patchConfig],
+  );
+
   const deleteEntry = useCallback(
     async (id: string) => {
       const entry = quarantine.find((e) => e.id === id);
@@ -862,7 +933,10 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     ignoreThreat,
     clearResolvedThreats,
     restoreEntry,
+    restoreAndExcludeEntry,
     deleteEntry,
+    addExclusionPaths,
+    removeExclusionPath,
     checkUpdates,
     importOfflineBundle,
     checkAppUpdate,

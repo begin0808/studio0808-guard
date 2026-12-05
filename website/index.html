@@ -193,6 +193,28 @@
       background: var(--surface);
     }
 
+    .lang-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--forest-deep);
+      background: var(--surface);
+      border: 1px solid var(--border-moss);
+      border-radius: var(--r-pill);
+      padding: 5px 12px;
+      cursor: pointer;
+      box-shadow: var(--shadow-sm);
+      transition: background-color var(--t-fast), color var(--t-fast);
+    }
+    .lang-btn:hover {
+      background: var(--forest);
+      color: #FFFFFF;
+      border-color: var(--forest);
+    }
+
     .menu-toggle {
       display: none;
       align-items: center;
@@ -742,16 +764,17 @@
             </svg>
           </span>
           <span>Studio0808 Guard</span>
-          <span class="brand-tag">開源免費</span>
+          <span class="brand-tag" data-i18n="brandTag">開源免費</span>
         </a>
 
         <nav class="nav-links" aria-label="主導覽列">
-          <a href="#preview">介面預覽</a>
-          <a href="#features">核心防線</a>
-          <a href="./changelog.html">版本說明</a>
-          <a href="#signatures">病毒碼更新站</a>
-          <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md">使用手冊</a>
-          <a href="https://github.com/begin0808/studio0808-guard">原始碼庫</a>
+          <a href="#preview" data-i18n="navPreview">介面預覽</a>
+          <a href="#features" data-i18n="navFeatures">核心防線</a>
+          <a href="./changelog.html" data-i18n="navChangelog">版本說明</a>
+          <a href="#signatures" data-i18n="navSigs">病毒碼更新站</a>
+          <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md" data-i18n="navManual">使用手冊</a>
+          <a href="https://github.com/begin0808/studio0808-guard" data-i18n="navRepo">原始碼庫</a>
+          <button type="button" class="lang-btn" data-lang-toggle aria-label="Switch language">EN</button>
         </nav>
 
         <button id="menu-toggle" class="menu-toggle" type="button" aria-label="開啟導覽選單" aria-expanded="false" aria-controls="mobile-drawer">
@@ -765,12 +788,13 @@
 
       <nav id="mobile-drawer" class="mobile-drawer" aria-label="行動裝置導覽列">
         <div class="mobile-drawer-inner">
-          <a href="#preview">介面預覽</a>
-          <a href="#features">核心防線</a>
-          <a href="./changelog.html">版本說明</a>
-          <a href="#signatures">病毒碼更新站</a>
-          <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md">使用手冊</a>
-          <a href="https://github.com/begin0808/studio0808-guard">原始碼庫</a>
+          <a href="#preview" data-i18n="navPreview">介面預覽</a>
+          <a href="#features" data-i18n="navFeatures">核心防線</a>
+          <a href="./changelog.html" data-i18n="navChangelog">版本說明</a>
+          <a href="#signatures" data-i18n="navSigs">病毒碼更新站</a>
+          <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md" data-i18n="navManual">使用手冊</a>
+          <a href="https://github.com/begin0808/studio0808-guard" data-i18n="navRepo">原始碼庫</a>
+          <button type="button" class="lang-btn" data-lang-toggle style="margin-top:4px;justify-content:center;">EN</button>
         </div>
       </nav>
     </div>
@@ -795,10 +819,10 @@
           <span id="live-pill-text">數位簽章病毒碼伺服器運作中 · 讀取版本中…</span>
         </div>
 
-        <h1>輕量、免驅動、零個資外洩的<br /><span class="accent">開源 Windows 防毒軟體</span></h1>
+        <h1><span data-i18n="heroTitle1">輕量、免驅動、零個資外洩的</span><br /><span class="accent" data-i18n="heroTitle2">開源 Windows 防毒軟體</span></h1>
         <p class="lead">
-          以 Rust 安全核心打造，免裝系統驅動、零藍屏風險，可與內建 Windows Defender 和平共存。<br class="d-br" />
-          採清爽單一明亮介面，一鍵完成電腦健檢、即時防護與加密隔離。
+          <span data-i18n="heroLead1">以 Rust 安全核心打造，免裝系統驅動、零藍屏風險，可與內建 Windows Defender 和平共存。</span><br class="d-br" />
+          <span data-i18n="heroLead2">採清爽單一明亮介面，一鍵完成電腦健檢、即時防護與加密隔離。</span>
         </p>
 
         <div class="cta-row">
@@ -808,30 +832,30 @@
               <polyline points="7 10 12 15 17 10" />
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
-            <span id="download-btn-text">免費下載 Windows 安裝包（64 位元）</span>
+            <span id="download-btn-text" data-i18n="ctaDownload">免費下載 Windows 安裝包（64 位元）</span>
           </a>
           <a class="btn btn-earth" href="https://github.com/begin0808/studio0808-guard">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="16 18 22 12 16 6" />
               <polyline points="8 6 2 12 8 18" />
             </svg>
-            <span>查看原始碼</span>
+            <span data-i18n="ctaSource">查看原始碼</span>
           </a>
           <a class="btn btn-earth" href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
               <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
             </svg>
-            <span>使用手冊</span>
+            <span data-i18n="ctaManual">使用手冊</span>
           </a>
         </div>
 
         <div class="hero-subnote">
-          <span>支援 Windows 10 / 11（64 位元）</span>
+          <span data-i18n="subOs">支援 Windows 10 / 11（64 位元）</span>
           <span aria-hidden="true">·</span>
-          <span>內建繁體中文安裝精靈</span>
+          <span data-i18n="subWizard">內建繁體中文安裝精靈</span>
           <span aria-hidden="true">·</span>
-          <a id="sha-link" href="https://github.com/begin0808/studio0808-guard/releases">下載雜湊校驗檔</a>
+          <a id="sha-link" href="https://github.com/begin0808/studio0808-guard/releases" data-i18n="subSha">下載雜湊校驗檔</a>
         </div>
 
         <div class="kpi-grid">
@@ -844,7 +868,7 @@
             </div>
             <div class="kpi-text">
               <div class="val" id="kpi-version">讀取中…</div>
-              <div class="lbl">最新病毒碼版本</div>
+              <div class="lbl" data-i18n="kpiVerLbl">最新病毒碼版本</div>
             </div>
           </div>
 
@@ -858,7 +882,7 @@
             </div>
             <div class="kpi-text">
               <div class="val" id="kpi-hashes">50,000+</div>
-              <div class="lbl">活躍惡意特徵庫</div>
+              <div class="lbl" data-i18n="kpiHashLbl">活躍惡意特徵庫</div>
             </div>
           </div>
 
@@ -870,8 +894,8 @@
               </svg>
             </div>
             <div class="kpi-text">
-              <div class="val">0 驅動</div>
-              <div class="lbl">免裝驅動・零藍屏</div>
+              <div class="val" data-i18n="kpiDrvVal">0 驅動</div>
+              <div class="lbl" data-i18n="kpiDrvLbl">免裝驅動・零藍屏</div>
             </div>
           </div>
 
@@ -887,8 +911,8 @@
               </svg>
             </div>
             <div class="kpi-text">
-              <div class="val">100% 離線</div>
-              <div class="lbl">一鍵斷網・完全單機</div>
+              <div class="val" data-i18n="kpiOffVal">100% 離線</div>
+              <div class="lbl" data-i18n="kpiOffLbl">一鍵斷網・完全單機</div>
             </div>
           </div>
         </div>
@@ -904,8 +928,8 @@
     <div class="grove-band">
       <section id="preview" class="section container" style="padding-top:6px;">
         <div class="section-head">
-          <h2>明亮樸實的單一整合介面</h2>
-          <p>擺脫複雜難懂的專業術語，將一鍵掃描與進階安全設定整合在同一套清爽明亮的繁體中文介面。</p>
+          <h2 data-i18n="prevTitle">明亮樸實的單一整合介面</h2>
+          <p data-i18n="prevDesc">擺脫複雜難懂的專業術語，將一鍵掃描與進階安全設定整合在同一套清爽明亮的繁體中文介面。</p>
         </div>
 
         <div class="mockup-frame">
@@ -919,8 +943,8 @@
               <span>Studio0808 Guard</span>
             </div>
             <div class="m-chips">
-              <span class="m-chip">繁體中文</span>
-              <span class="m-chip">支援滿版縮放</span>
+              <span class="m-chip" data-i18n="chipLang">繁體中文</span>
+              <span class="m-chip" data-i18n="chipFluid">支援滿版縮放</span>
             </div>
           </div>
 
@@ -935,7 +959,7 @@
                     <line x1="1" y1="14" x2="7" y2="14" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="17" y1="16" x2="23" y2="16" />
                   </svg>
                 </div>
-                <span>防護設定</span>
+                <span data-i18n="tileProt">防護設定</span>
               </div>
               <div class="m-icon">
                 <div class="ic-box moss" aria-hidden="true">
@@ -943,7 +967,7 @@
                     <rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
                   </svg>
                 </div>
-                <span>隱私安全</span>
+                <span data-i18n="tilePriv">隱私安全</span>
               </div>
               <div class="m-icon">
                 <div class="ic-box bark" aria-hidden="true">
@@ -951,7 +975,7 @@
                     <rect x="2" y="4" width="20" height="5" rx="1" /><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9" /><path d="M10 13h4" />
                   </svg>
                 </div>
-                <span>隔離保險箱</span>
+                <span data-i18n="tileVault">隔離保險箱</span>
               </div>
               <div class="m-icon">
                 <div class="ic-box" aria-hidden="true">
@@ -960,7 +984,7 @@
                     <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" /><path d="M16 16h5v5" />
                   </svg>
                 </div>
-                <span>更新中心</span>
+                <span data-i18n="tileUpd">更新中心</span>
               </div>
               <div class="m-icon">
                 <div class="ic-box moss" aria-hidden="true">
@@ -968,7 +992,7 @@
                     <line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" />
                   </svg>
                 </div>
-                <span>掃描與紀錄</span>
+                <span data-i18n="tileRep">掃描與紀錄</span>
               </div>
             </div>
           </div>
@@ -976,14 +1000,14 @@
           <div class="m-body">
             <div class="m-ring-col">
               <div class="m-hero-ring">
-                <span>電腦健檢</span>
-                <small>快速掃描</small>
+                <span data-i18n="ringMain">電腦健檢</span>
+                <small data-i18n="ringSub">快速掃描</small>
               </div>
               <div class="m-protected">
                 <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" />
                 </svg>
-                <span>已受保護</span>
+                <span data-i18n="ringStat">已受保護</span>
               </div>
             </div>
 
@@ -992,19 +1016,19 @@
                 <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
-                <div><strong>開機自動背景守護</strong>：安裝後自動啟動防護服務，關閉視窗縮小至系統列不中斷。</div>
+                <div><strong data-i18n="hl1t">開機自動背景守護</strong><span data-i18n="hl1d">：安裝後自動啟動防護服務，關閉視窗縮小至系統列不中斷，系統匣盾牌隨防護狀態即時變色。</span></div>
               </div>
               <div class="m-hl">
                 <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
-                <div><strong>進階控制一頁直達</strong>：防壓縮炸彈上限、隔離搜尋、五道簽章驗證與即時活動紀錄全中文呈現。</div>
+                <div><strong data-i18n="hl2t">進階控制一頁直達</strong><span data-i18n="hl2d">：排程定期掃描、圖形化排除清單、隔離一鍵還原並排除、防壓縮炸彈上限與活動紀錄全整合。</span></div>
               </div>
               <div class="m-hl">
                 <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
-                <div><strong>任意拖放立即掃描</strong>：把檔案或資料夾直接拖進視窗即可馬上掃描，視窗自由縮放不切字。</div>
+                <div><strong data-i18n="hl3t">拖放與右鍵即時掃描</strong><span data-i18n="hl3d">：把檔案拖進視窗或在檔案總管按右鍵即可掃描，隨身碟插入自動快篩並以原生通知回報。</span></div>
               </div>
             </div>
           </div>
@@ -1014,8 +1038,8 @@
 
     <section id="features" class="section container">
       <div class="section-head">
-        <h2>六大核心資安防線</h2>
-        <p>掃描核心、解壓縮引擎、隔離保險箱與更新模組全數以記憶體安全的 Rust 撰寫。</p>
+        <h2 data-i18n="featTitle">六大核心資安防線</h2>
+        <p data-i18n="featSub">掃描核心、解壓縮引擎、隔離保險箱與更新模組全數以記憶體安全的 Rust 撰寫。</p>
       </div>
 
       <div class="feat-grid">
@@ -1026,9 +1050,9 @@
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" />
               </svg>
             </div>
-            <h3>免核心驅動・零藍屏</h3>
+            <h3 data-i18n="f1t">免核心驅動・零藍屏</h3>
           </div>
-          <p>不安裝高風險系統核心驅動，權限分離設計可與 Windows Defender 安全共存、不互搶資源。</p>
+          <p data-i18n="f1d">不安裝高風險系統核心驅動，權限分離設計可與 Windows Defender 安全共存、不互搶資源。</p>
         </article>
 
         <article class="feat">
@@ -1038,9 +1062,9 @@
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
               </svg>
             </div>
-            <h3>四階段極速掃描漏斗</h3>
+            <h3 data-i18n="f2t">四階段極速掃描漏斗</h3>
           </div>
-          <p>數位簽章信任快篩 → 極省記憶體雜湊秒判 → 防壓縮炸彈解包與啟發式深度分析，兼顧速度與準度。</p>
+          <p data-i18n="f2d">數位簽章信任快篩 → 極省記憶體雜湊秒判 → 防壓縮炸彈解包與 YARA-X 啟發式深度分析，兼顧速度與準度。</p>
         </article>
 
         <article class="feat">
@@ -1050,9 +1074,9 @@
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
               </svg>
             </div>
-            <h3>三大即時防禦護盾</h3>
+            <h3 data-i18n="f3t">全方位即時防禦護盾</h3>
           </div>
-          <p>下載與啟動資料夾即時監控、勒索軟體隱藏誘餌秒級凍結可疑程序，並偵測異常腳本與系統指令濫用。</p>
+          <p data-i18n="f3d">熱區即時監控、隨身碟插入自動掃描、勒索軟體誘餌秒級凍結程序，並支援排程定期自動健檢。</p>
         </article>
 
         <article class="feat">
@@ -1062,9 +1086,9 @@
                 <circle cx="7.5" cy="15.5" r="5.5" /><path d="m21 2-9.6 9.6" /><path d="m15.5 7.5 3 3L22 7l-3-3" />
               </svg>
             </div>
-            <h3>數位簽章驗證・防投毒</h3>
+            <h3 data-i18n="f4t">數位簽章驗證・防投毒</h3>
           </div>
-          <p>每 8 小時自動彙整公開威脅情報，強制通過數位簽章、防降級與系統檔零誤報閘門才熱更新，空檔永久防誤刪。</p>
+          <p data-i18n="f4d">每 8 小時自動彙整公開威脅情報，強制通過數位簽章、防降級與系統檔零誤報閘門才熱更新，空檔永久防誤刪。</p>
         </article>
 
         <article class="feat">
@@ -1074,9 +1098,9 @@
                 <rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
               </svg>
             </div>
-            <h3>高強度加密隔離保險箱</h3>
+            <h3 data-i18n="f5t">高強度加密隔離保險箱</h3>
           </div>
-          <p>威脅檔案以高強度加密封存並移除執行權限，隔離與還原全程防範捷徑與符號連結提權攻擊。</p>
+          <p data-i18n="f5d">威脅檔案以高強度加密封存並移除執行權限，支援一鍵「還原並排除」且全程防範符號連結提權攻擊。</p>
         </article>
 
         <article class="feat">
@@ -1086,9 +1110,9 @@
                 <line x1="2" y1="2" x2="22" y2="22" /><path d="M8.5 16.5a5 5 0 0 1 7 0" /><path d="M5 12.86a10 10 0 0 1 5.17-2.69" /><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76" /><line x1="12" y1="20" x2="12.01" y2="20" />
               </svg>
             </div>
-            <h3>零個資外洩・一鍵純離線</h3>
+            <h3 data-i18n="f6t">零個資外洩・一鍵純離線</h3>
           </div>
-          <p>不收集遙測、絕不上傳檔案內容或個人路徑；開啟純離線模式即完全斷網，並支援隨身碟匯入離線更新包。</p>
+          <p data-i18n="f6d">不收集遙測、絕不上傳檔案內容或個人路徑；開啟純離線模式即完全斷網，並支援隨身碟匯入離線更新包。</p>
         </article>
       </div>
     </section>
@@ -1104,29 +1128,29 @@
               </svg>
             </div>
             <div>
-              <h3>即時病毒碼更新站</h3>
-              <div class="feed-sub">每 8 小時全自動簽章發布（台灣時間 00:17 / 08:17 / 16:17），供軟體背景免費更新使用。</div>
+              <h3 data-i18n="feedTitle">即時病毒碼更新站</h3>
+              <div class="feed-sub" data-i18n="feedSub">每 8 小時全自動簽章發布（台灣時間 00:17 / 08:17 / 16:17），供軟體背景免費更新使用。</div>
             </div>
           </div>
           <span class="brand-tag" id="feed-badge">
             <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" />
             </svg>
-            <span>線上運作中・數位簽章保護</span>
+            <span data-i18n="feedBadge">線上運作中・數位簽章保護</span>
           </span>
         </div>
 
         <div class="feed-meta">
           <div class="feed-item">
-            <div class="k">目前版本</div>
+            <div class="k" data-i18n="feedVerK">目前版本</div>
             <div class="v" id="feed-version">讀取中…</div>
           </div>
           <div class="feed-item">
-            <div class="k">最近發布時間</div>
+            <div class="k" data-i18n="feedTimeK">最近發布時間</div>
             <div class="v" id="feed-time">讀取中…</div>
           </div>
           <div class="feed-item">
-            <div class="k">更新包 SHA-256 校驗碼</div>
+            <div class="k" data-i18n="feedShaK">更新包 SHA-256 校驗碼</div>
             <div class="v" id="feed-sha256">讀取中…</div>
           </div>
         </div>
@@ -1136,25 +1160,25 @@
             <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" />
             </svg>
-            <span>更新清單 (manifest.json)</span>
+            <span data-i18n="feedManifest">更新清單 (manifest.json)</span>
           </a>
           <a href="./guard/manifest.json.sig">
             <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" />
             </svg>
-            <span>數位簽章檔 (.sig)</span>
+            <span data-i18n="feedSig">數位簽章檔 (.sig)</span>
           </a>
           <a href="https://github.com/begin0808/studio0808-guard/releases">
             <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
             </svg>
-            <span>離線病毒碼封包下載</span>
+            <span data-i18n="feedOffline">離線病毒碼封包下載</span>
           </a>
           <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/DEPLOYMENT_GUIDE.md">
             <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M7 17 17 7" /><path d="M7 7h10v10" />
             </svg>
-            <span>維護者部署手冊</span>
+            <span data-i18n="feedDeploy">維護者部署手冊</span>
           </a>
         </div>
       </div>
@@ -1169,13 +1193,13 @@
 
   <footer>
     <div class="container foot-row">
-      <div>Studio0808 Guard · 採用 <strong>MPL-2.0</strong> 開源授權 · 以 Rust 安全核心打造</div>
+      <div data-i18n="footCopy">Studio0808 Guard · 採用 MPL-2.0 開源授權 · 以 Rust 安全核心打造</div>
       <div class="foot-links">
-        <a href="./changelog.html">版本說明</a>
-        <a href="https://github.com/begin0808/studio0808-guard">原始碼庫</a>
-        <a href="https://github.com/begin0808/studio0808-guard/releases">版本下載</a>
-        <a href="https://github.com/begin0808/studio0808-guard/issues">誤報申訴</a>
-        <a href="https://github.com/begin0808/studio0808-guard/blob/main/LICENSE">開源授權</a>
+        <a href="./changelog.html" data-i18n="navChangelog">版本說明</a>
+        <a href="https://github.com/begin0808/studio0808-guard" data-i18n="navRepo">原始碼庫</a>
+        <a href="https://github.com/begin0808/studio0808-guard/releases" data-i18n="footReleases">版本下載</a>
+        <a href="https://github.com/begin0808/studio0808-guard/issues" data-i18n="footIssues">誤報申訴</a>
+        <a href="https://github.com/begin0808/studio0808-guard/blob/main/LICENSE" data-i18n="footLicense">開源授權</a>
       </div>
     </div>
   </footer>
@@ -1183,6 +1207,155 @@
   <script>
     (function () {
       "use strict";
+
+      var EN = {
+        brandTag: "Free & Open Source",
+        navPreview: "Interface",
+        navFeatures: "Protection",
+        navChangelog: "Changelog",
+        navSigs: "Signature Feed",
+        navManual: "User Manual",
+        navRepo: "GitHub",
+        heroTitle1: "Lightweight, Driverless, Zero-Telemetry",
+        heroTitle2: "Open-Source Windows Antivirus",
+        heroLead1: "Built on a memory-safe Rust core with zero kernel drivers and zero BSOD risk — safely coexists with Windows Defender.",
+        heroLead2: "Clean unified light interface for one-click health checks, real-time shields, and encrypted quarantine.",
+        ctaDownload: "Download Windows Installer (64-bit)",
+        ctaSource: "Source Code",
+        ctaManual: "User Manual",
+        subOs: "Windows 10 / 11 (64-bit)",
+        subWizard: "Built-in Guided Installer",
+        subSha: "SHA-256 Checksums",
+        kpiVerLbl: "Latest Signature DB",
+        kpiHashLbl: "Active Malware Indicators",
+        kpiDrvVal: "0 Drivers",
+        kpiDrvLbl: "Driverless · Zero BSOD",
+        kpiOffVal: "100% Offline",
+        kpiOffLbl: "One-Click Air-Gapped Mode",
+        prevTitle: "Unified Bright & Simple Interface",
+        prevDesc: "Free of confusing jargon — one-click scanning and every advanced security control live cleanly in one responsive window.",
+        chipLang: "EN / 繁體中文",
+        chipFluid: "Responsive Layout",
+        tileProt: "Protection",
+        tilePriv: "Privacy",
+        tileVault: "Quarantine Vault",
+        tileUpd: "Update Center",
+        tileRep: "Scans & Logs",
+        ringMain: "Health Check",
+        ringSub: "Quick Scan",
+        ringStat: "Protected",
+        hl1t: "Always-On Background Guard",
+        hl1d: ": Auto-starts after installation, minimizes cleanly to the system tray, and dynamically updates tray shield colors.",
+        hl2t: "All Controls in One Place",
+        hl2d: ": Scheduled scans, graphical scan exclusions, vault restore-and-exclude, anti-zip-bomb limits, and live logs.",
+        hl3t: "Drag-and-Drop & Explorer Menu",
+        hl3d: ": Drop files or right-click in Windows Explorer to scan instantly; auto-scans inserted USB drives with native Toast alerts.",
+        featTitle: "Six Core Security Defenses",
+        featSub: "Scanner, archive inspector, encrypted quarantine vault, and signed updater are all written in memory-safe Rust.",
+        f1t: "No Kernel Driver · Zero BSOD",
+        f1d: "Pure user-mode privilege separation with zero kernel drivers. Coexists smoothly alongside Windows Defender.",
+        f2t: "4-Stage High-Speed Scan Funnel",
+        f2d: "Trusted signature fast-pass -> compact hash Bloom lookup -> safe archive inspection -> YARA-X & PE heuristic analysis.",
+        f3t: "Always-On Real-Time Shields",
+        f3d: "Hot-folder monitoring, automatic USB drive scanning, ransomware canary process freezing, and scheduled automatic quick scans.",
+        f4t: "Ed25519 Signed & Anti-Poisoning",
+        f4d: "Automated threat feed refresh every 8 hours with Ed25519 signature verification, anti-rollback, and zero-FP system gates.",
+        f5t: "Encrypted Quarantine Vault",
+        f5d: "Seals threats with ChaCha20-Poly1305 and no execute rights; supports safe restore-and-exclude with symlink LPE protection.",
+        f6t: "Zero Telemetry · Offline Mode",
+        f6d: "Zero analytics and zero file uploads. Toggle 100% offline mode to hard-block all outbound traffic and update via USB bundles.",
+        feedTitle: "Live Signed Signature Feed",
+        feedSub: "Published automatically every 8 hours (00:17 / 08:17 / 16:17 UTC+8) for free background signature updates.",
+        feedBadge: "Online · Ed25519 Signed",
+        feedVerK: "Current Version",
+        feedTimeK: "Last Published",
+        feedShaK: "Bundle SHA-256 Checksum",
+        feedManifest: "Manifest (manifest.json)",
+        feedSig: "Detached Signature (.sig)",
+        feedOffline: "Offline Signature Bundles",
+        feedDeploy: "Deployment Guide",
+        footCopy: "Studio0808 Guard · Licensed under MPL-2.0 · Built with Rust",
+        footReleases: "Releases",
+        footIssues: "Report False Positive",
+        footLicense: "License"
+      };
+
+      var lang = "zh";
+      try {
+        if (localStorage.getItem("s8guard-site-lang") === "en") lang = "en";
+      } catch (_) {}
+
+      var i18nNodes = document.querySelectorAll("[data-i18n]");
+      for (var n = 0; n < i18nNodes.length; n++) {
+        i18nNodes[n].setAttribute("data-zh", i18nNodes[n].textContent);
+      }
+
+      var liveData = { ver: null, hashes: null, pubAt: null, sha: null, relTag: null, relMb: null };
+
+      function setText(id, val) {
+        var el = document.getElementById(id);
+        if (el) el.textContent = val;
+      }
+
+      function renderDynamic() {
+        if (liveData.ver) {
+          setText(
+            "live-pill-text",
+            lang === "en"
+              ? "Live signed signatures online · v" + liveData.ver + " (" + liveData.hashes + " malware indicators)"
+              : "即時病毒碼線上運作中 · 目前版本 v" + liveData.ver + "（" + liveData.hashes + " 筆惡意特徵）"
+          );
+          setText("kpi-version", "v" + liveData.ver);
+          setText("kpi-hashes", liveData.hashes);
+          setText("feed-version", "v" + liveData.ver);
+          setText("feed-time", liveData.pubAt ? new Date(liveData.pubAt).toLocaleString(lang === "en" ? "en-US" : "zh-TW") : "-");
+          setText("feed-sha256", liveData.sha);
+        } else {
+          setText(
+            "live-pill-text",
+            lang === "en"
+              ? "Signed signature server · Updated every 8 hours"
+              : "數位簽章病毒碼伺服器 · 每 8 小時自動更新"
+          );
+          setText("kpi-version", lang === "en" ? "Auto-updated" : "自動更新");
+        }
+        if (liveData.relTag) {
+          var mbText = liveData.relMb
+            ? (lang === "en" ? " (" + liveData.relMb + " MB)" : "（" + liveData.relMb + " MB）")
+            : "";
+          setText(
+            "download-btn-text",
+            (lang === "en" ? "Download Windows Installer " : "免費下載 Windows 安裝包 ") + liveData.relTag + mbText
+          );
+        }
+      }
+
+      function applyLang(next) {
+        lang = next === "en" ? "en" : "zh";
+        try { localStorage.setItem("s8guard-site-lang", lang); } catch (_) {}
+        document.documentElement.lang = lang === "en" ? "en" : "zh-Hant";
+        document.title = lang === "en"
+          ? "Studio0808 Guard — Lightweight, Driverless Open-Source Windows Antivirus"
+          : "Studio0808 Guard — 輕量、免驅動、零個資外洩的開源 Windows 防毒軟體";
+        for (var i = 0; i < i18nNodes.length; i++) {
+          var el = i18nNodes[i];
+          var key = el.getAttribute("data-i18n");
+          el.textContent = (lang === "en" && EN[key]) ? EN[key] : (el.getAttribute("data-zh") || "");
+        }
+        var toggles = document.querySelectorAll("[data-lang-toggle]");
+        for (var t = 0; t < toggles.length; t++) {
+          toggles[t].textContent = lang === "en" ? "繁中" : "EN";
+        }
+        renderDynamic();
+      }
+
+      var langBtns = document.querySelectorAll("[data-lang-toggle]");
+      for (var b = 0; b < langBtns.length; b++) {
+        langBtns[b].addEventListener("click", function () {
+          applyLang(lang === "en" ? "zh" : "en");
+        });
+      }
+      applyLang(lang);
 
       // 1. Mobile drawer toggle
       var menuToggle = document.getElementById("menu-toggle");
@@ -1204,34 +1377,19 @@
       }
 
       // 2. Live fetch of same-origin ./guard/manifest.json (strict textContent only)
-      function setText(id, val) {
-        var el = document.getElementById(id);
-        if (el) el.textContent = val;
-      }
-
       fetch("./guard/manifest.json", { cache: "no-cache" })
         .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
         .then(function (m) {
-          var ver = String(m.db_version || "-");
+          liveData.ver = String(m.db_version || "-");
           var notes = String(m.release_notes || "");
           var hashMatch = /\((\d+)\s+hashes\)/i.exec(notes);
-          var hashCount = hashMatch ? Number(hashMatch[1]).toLocaleString("en-US") : "50,000+";
-          var pubTime = m.published_at ? new Date(m.published_at).toLocaleString("zh-TW") : "-";
-          var sha = String(m.bundle_sha256 || "-");
-
-          setText("live-pill-text", "即時病毒碼線上運作中 · 目前版本 v" + ver + "（" + hashCount + " 筆惡意特徵）");
-          setText("kpi-version", "v" + ver);
-          setText("kpi-hashes", hashCount);
-          setText("feed-version", "v" + ver);
-          setText("feed-time", pubTime);
-          setText("feed-sha256", sha);
+          liveData.hashes = hashMatch ? Number(hashMatch[1]).toLocaleString("en-US") : "50,000+";
+          liveData.pubAt = m.published_at || null;
+          liveData.sha = String(m.bundle_sha256 || "-");
+          renderDynamic();
         })
         .catch(function () {
-          setText("live-pill-text", "數位簽章病毒碼伺服器 · 每 8 小時自動更新");
-          setText("kpi-version", "自動更新");
-          setText("feed-version", "請檢視更新清單");
-          setText("feed-time", "每 8 小時自動發布");
-          setText("feed-sha256", "請檢視 manifest.json");
+          renderDynamic();
         });
 
       // 3. Progressive enhancement: resolve direct installer download URL from latest app Release
@@ -1265,10 +1423,10 @@
           }
           var dlBtn = document.getElementById("download-btn");
           if (chosen && setup && dlBtn) {
-            var tag = typeof chosen.tag_name === "string" ? chosen.tag_name : "";
+            liveData.relTag = typeof chosen.tag_name === "string" ? chosen.tag_name : "";
+            liveData.relMb = setup.size ? (setup.size / (1024 * 1024)).toFixed(1) : null;
             dlBtn.href = setup.browser_download_url;
-            var mb = setup.size ? "（" + (setup.size / (1024 * 1024)).toFixed(1) + " MB）" : "";
-            setText("download-btn-text", "免費下載 Windows 安裝包 " + tag + mb);
+            renderDynamic();
           }
           var shaLink = document.getElementById("sha-link");
           if (sums && shaLink) {

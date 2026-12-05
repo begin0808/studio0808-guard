@@ -33,6 +33,9 @@ use crate::state::{DaemonOptions, DaemonState, PeerIdentity};
 /// Maximum time to wait for active client I/O tasks to close after jobs drain.
 const CLIENT_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
+/// Tick cadence for checking whether a user-scheduled automatic quick scan is due.
+const SCHEDULED_SCAN_POLL_INTERVAL: Duration = Duration::from_secs(60);
+
 /// Running `s8guard-daemon` server instance with a graceful shutdown handle.
 pub struct RunningDaemon {
     endpoint: String,
@@ -143,6 +146,14 @@ async fn run_daemon_supervisor(
         update_interval,
     ));
 
+    // Spawn the background scheduled quick-scan checker (60s local-clock tick).
+    let scan_scheduler_state = Arc::clone(&state);
+    let scan_scheduler_shutdown = shutdown_rx.clone();
+    let scan_scheduler_handle = tokio::spawn(run_scheduled_scan_scheduler(
+        scan_scheduler_state,
+        scan_scheduler_shutdown,
+    ));
+
     let mut client_tasks: JoinSet<()> = JoinSet::new();
 
     loop {
@@ -182,9 +193,12 @@ async fn run_daemon_supervisor(
     // FC-09: stop the real-time shields and remove canary decoys.
     state.shutdown_shields().await;
 
-    // Stop the background update scheduler.
+    // Stop the background schedulers.
     if let Err(err) = scheduler_handle.await {
         warn!(error = %err, "auto-update scheduler join error during shutdown");
+    }
+    if let Err(err) = scan_scheduler_handle.await {
+        warn!(error = %err, "scheduled scan scheduler join error during shutdown");
     }
 
     // Phase 1: Cancel all active scan jobs and wait for clean completion/drain.
@@ -234,6 +248,33 @@ async fn run_auto_update_scheduler(
             }
             _ = ticker.tick() => {
                 state.run_scheduled_update_check().await;
+            }
+        }
+    }
+}
+
+async fn run_scheduled_scan_scheduler(
+    state: Arc<DaemonState>,
+    mut shutdown_rx: watch::Receiver<bool>,
+) {
+    let mut ticker = tokio::time::interval(SCHEDULED_SCAN_POLL_INTERVAL);
+    // Consume the immediate first tick so daemon startup is never interrupted.
+    ticker.tick().await;
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    let mut last_run_local = None;
+
+    loop {
+        tokio::select! {
+            biased;
+            changed = shutdown_rx.changed() => {
+                if changed.is_err() || *shutdown_rx.borrow() {
+                    debug!("scheduled scan scheduler stopping on shutdown");
+                    break;
+                }
+            }
+            _ = ticker.tick() => {
+                state.try_run_scheduled_scan(&mut last_run_local).await;
             }
         }
     }
