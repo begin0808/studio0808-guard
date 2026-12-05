@@ -35,7 +35,7 @@ ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
 goblin = { version = "0.9", default-features = false, features = ["pe32", "pe64", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
