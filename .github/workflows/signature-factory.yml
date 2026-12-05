@@ -261,21 +261,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            website
+
       - uses: actions/download-artifact@v4
         with:
           name: signature-bundle
           path: artifact
 
-      - name: Stage static GitHub Pages directory (atomic manifest + sig + bundle)
+      - name: Stage static GitHub Pages directory (official landing page + atomic manifest/sig/bundle)
         env:
           DB_VERSION: ${{ needs.build.outputs.db_version }}
-          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           [[ "$DB_VERSION" =~ ^[0-9]{10,14}$ ]] || { echo "::error::invalid db_version"; exit 1; }
@@ -284,22 +290,8 @@ jobs:
           bundles=(artifact/bundle/s8db-v*.bundle.zst)
           [[ ${#bundles[@]} -eq 1 ]] || { echo "::error::expected exactly one bundle"; exit 1; }
           cp "${bundles[0]}" artifact/bundle/manifest.json artifact/bundle/manifest.json.sig pages/guard/
+          cp website/index.html pages/index.html
           touch pages/.nojekyll
-          cat > pages/index.html <<EOF
-          <!doctype html>
-          <html lang="zh-Hant">
-          <head><meta charset="utf-8"><title>Studio0808 Guard Signature Updates</title></head>
-          <body style="font-family:system-ui,sans-serif;max-width:680px;margin:3rem auto;padding:0 1rem;line-height:1.6">
-            <h1>Studio0808 Guard — Signed Signature Updates</h1>
-            <p>Latest Ed25519-signed signature database version: <code>${DB_VERSION}</code></p>
-            <ul>
-              <li><a href="./guard/manifest.json">guard/manifest.json</a></li>
-              <li><a href="./guard/manifest.json.sig">guard/manifest.json.sig</a></li>
-              <li><a href="https://github.com/${GH_REPO}">GitHub Repository &amp; Releases</a></li>
-            </ul>
-          </body>
-          </html>
-          EOF
 
       - uses: actions/upload-pages-artifact@v3
         with:
