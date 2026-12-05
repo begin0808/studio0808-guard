@@ -1,23 +1,51 @@
 # SPDX-License-Identifier: MPL-2.0
 # Keeps pinned GitHub Actions and dependency lockfiles current (FC-12 supply chain).
+# Ignores breaking major/0.x-minor version bumps to avoid noisy failing PRs;
+# GitHub Dependabot Security Alerts still trigger automatic PRs for real CVEs.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        patterns: ["*"]
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+    groups:
+      cargo-patch:
+        update-types: ["patch"]
   - package-ecosystem: npm
     directory: /ui
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+    groups:
+      ui-deps:
+        update-types: ["minor", "patch"]
   - package-ecosystem: npm
     directory: /cloud-worker
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+    groups:
+      worker-deps:
+        update-types: ["minor", "patch"]
