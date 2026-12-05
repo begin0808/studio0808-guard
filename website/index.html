@@ -305,10 +305,12 @@
 
     .lead {
       margin: 0 auto 20px;
-      max-width: 640px;
+      max-width: 780px;
       font-size: 0.98rem;
       color: var(--ink-body);
+      text-wrap: balance;
     }
+    .d-br { display: inline; }
 
     .cta-row {
       display: flex;
@@ -425,7 +427,7 @@
     .section { padding: 28px 0 14px; }
     .section-head {
       text-align: center;
-      max-width: 640px;
+      max-width: 780px;
       margin: 0 auto 20px;
     }
     .section-head h2 {
@@ -439,6 +441,7 @@
       margin: 0;
       color: var(--ink-muted);
       font-size: 0.93rem;
+      text-wrap: balance;
     }
 
     /* Unified Bright Simple Interface Preview */
@@ -695,6 +698,7 @@
     }
 
     @media (max-width: 720px) {
+      .d-br { display: none; }
       .nav-links { display: none; }
       .menu-toggle { display: inline-flex; }
       .hero { padding: 24px 0 20px; }
@@ -791,7 +795,7 @@
 
         <h1>輕量、免驅動、零個資外洩的<br /><span class="accent">開源 Windows 防毒軟體</span></h1>
         <p class="lead">
-          以 Rust 安全核心打造，免裝系統驅動、零藍屏風險，可與內建 Windows Defender 和平共存。
+          以 Rust 安全核心打造，免裝系統驅動、零藍屏風險，可與內建 Windows Defender 和平共存。<br class="d-br" />
           採清爽單一明亮介面，一鍵完成電腦健檢、即時防護與加密隔離。
         </p>
 
@@ -899,7 +903,7 @@
       <section id="preview" class="section container" style="padding-top:6px;">
         <div class="section-head">
           <h2>明亮樸實的單一整合介面</h2>
-          <p>擺脫複雜難懂的專業術語，將日常一鍵掃描與所有進階安全設定整合在同一套清爽明亮的繁體中文畫面中。</p>
+          <p>擺脫複雜難懂的專業術語，將一鍵掃描與進階安全設定整合在同一套清爽明亮的繁體中文介面。</p>
         </div>
 
         <div class="mockup-frame">
