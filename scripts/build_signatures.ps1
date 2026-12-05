@@ -55,8 +55,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$MalwareBazaarUrl = 'https://bazaar.abuse.ch/export/csv/recent/'
-$ThreatFoxUrl = 'https://threatfox.abuse.ch/export/csv/sha256/recent/'
+$MalwareBazaarExportFile = 'recent.csv'
+$ThreatFoxExportFile = 'full.csv.zip'
 $MaxFeedBytes = 256MB
 # Independent copy of the protected 0-byte digest for the post-aggregation assertion.
 $EmptyFileSha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
@@ -108,24 +108,26 @@ function Get-Verdict($ScanJson) {
     return (@($verdict.PSObject.Properties.Name) -join ',')
 }
 
-function Save-Feed([string]$Url, [string]$Destination) {
+function Save-Feed([string]$Url, [string]$Destination, [string]$Label, [string]$SecretToRedact = '') {
     $headers = @{}
-    if ($env:ABUSECH_AUTH_KEY) { $headers['Auth-Key'] = $env:ABUSECH_AUTH_KEY }
+    if ($SecretToRedact) { $headers['Auth-Key'] = $SecretToRedact }
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         try {
             Invoke-WebRequest -Uri $Url -OutFile $Destination -Headers $headers -UseBasicParsing `
                 -TimeoutSec 180 -UserAgent 's8guard-signature-factory' -MaximumRedirection 3
             break
         } catch {
-            if ($attempt -eq 3) { throw "Failed to download $Url after 3 attempts: $_" }
+            $msg = "$_"
+            if ($SecretToRedact) { $msg = $msg.Replace($SecretToRedact, '<REDACTED>') }
+            if ($attempt -eq 3) { throw "Failed to download $Label after 3 attempts: $msg" }
             Start-Sleep -Seconds (10 * $attempt)
         }
     }
     $size = (Get-Item -LiteralPath $Destination).Length
-    if ($size -le 0) { throw "Downloaded feed $Url is empty (fail-closed)." }
-    if ($size -gt $MaxFeedBytes) { throw "Downloaded feed $Url is $size bytes (> $MaxFeedBytes)." }
+    if ($size -le 0) { throw "Downloaded feed $Label is empty (fail-closed)." }
+    if ($size -gt $MaxFeedBytes) { throw "Downloaded feed $Label is $size bytes (> $MaxFeedBytes)." }
 
-    # abuse.ch may serve some exports zipped: unpack only top-level .csv/.txt members.
+    # abuse.ch serves some exports zipped (e.g. ThreatFox full.csv.zip): unpack only top-level .csv/.txt members.
     $stream = [System.IO.File]::OpenRead($Destination)
     try {
         $magic = New-Object byte[] 2
@@ -140,7 +142,7 @@ function Save-Feed([string]$Url, [string]$Destination) {
             $entry = $zip.Entries | Where-Object {
                 $_.FullName -notmatch '[\\/]' -and $_.Name -match '\.(csv|txt)$'
             } | Select-Object -First 1
-            if (-not $entry) { throw "Zipped feed $Url contains no top-level .csv/.txt member." }
+            if (-not $entry) { throw "Zipped feed $Label contains no top-level .csv/.txt member." }
             if ($entry.Length -gt $MaxFeedBytes) { throw "Zipped feed member is $($entry.Length) bytes (> $MaxFeedBytes)." }
             $unzipped = "$Destination.unzipped"
             [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $unzipped, $true)
@@ -198,10 +200,19 @@ if ($OfflineFixture) {
     $fixtureCurated = Join-Path $fixtureDir 'curated_hashes.txt'
     if (Test-Path -LiteralPath $fixtureCurated) { $hashLists += $fixtureCurated }
 } else {
-    Write-Step "Downloading abuse.ch threat feeds"
+    Write-Step "Downloading abuse.ch v2 authenticated threat feeds"
+    $authKey = if ($env:ABUSECH_AUTH_KEY) { $env:ABUSECH_AUTH_KEY.Trim() } else { '' }
+    if (-not $authKey) {
+        throw "ABUSECH_AUTH_KEY is required for abuse.ch v2 file exports (since Oct 2026). Register a free key at https://auth.abuse.ch/ and set the ABUSECH_AUTH_KEY secret."
+    }
+    if ($authKey -notmatch '^[A-Za-z0-9._\-]{16,128}$') {
+        throw "ABUSECH_AUTH_KEY has an unexpected format (expected 16..128 URL-safe characters)."
+    }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Save-Feed $MalwareBazaarUrl $mbFeed
-    Save-Feed $ThreatFoxUrl $tfFeed
+    $mbUrl = "https://mb-api.abuse.ch/v2/files/exports/$authKey/$MalwareBazaarExportFile"
+    $tfUrl = "https://threatfox-api.abuse.ch/v2/files/exports/$authKey/$ThreatFoxExportFile"
+    Save-Feed $mbUrl $mbFeed "MalwareBazaar ($MalwareBazaarExportFile)" $authKey
+    Save-Feed $tfUrl $tfFeed "ThreatFox ($ThreatFoxExportFile)" $authKey
 }
 
 # --- 2. Aggregate + false-positive filtering ----------------------------------
