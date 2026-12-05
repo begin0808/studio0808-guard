@@ -212,7 +212,16 @@ if ($OfflineFixture) {
     $mbUrl = "https://mb-api.abuse.ch/v2/files/exports/$authKey/$MalwareBazaarExportFile"
     $tfUrl = "https://threatfox-api.abuse.ch/v2/files/exports/$authKey/$ThreatFoxExportFile"
     Save-Feed $mbUrl $mbFeed "MalwareBazaar ($MalwareBazaarExportFile)" $authKey
-    Save-Feed $tfUrl $tfFeed "ThreatFox ($ThreatFoxExportFile)" $authKey
+    try {
+        Save-Feed $tfUrl $tfFeed "ThreatFox ($ThreatFoxExportFile)" $authKey
+    } catch {
+        if ("$_" -match '429|Daily download volume' -and $PreviousHashes -and (Test-Path -LiteralPath $PreviousHashes -PathType Leaf)) {
+            Write-Warning "ThreatFox daily download volume limit reached (HTTP 429); carrying forward hashes from PreviousHashes and continuing with MalwareBazaar + curated lists."
+            Set-Content -LiteralPath $tfFeed -Value "# ThreatFox skipped due to daily HTTP 429 limit; previous hashes carried forward" -Encoding UTF8
+        } else {
+            throw
+        }
+    }
 }
 
 # --- 2. Aggregate + false-positive filtering ----------------------------------

@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Studio0808 Guard — fast GitHub Pages website deployment (~20s).
+#
+# Runs automatically whenever `website/**` changes on `main` (or on demand),
+# without re-compiling Rust or consuming abuse.ch daily download quotas.
+# Preserves `/guard/manifest.json`, `/guard/manifest.json.sig` and the latest
+# `s8db-v*.bundle.zst` by fetching them directly from the newest `sigdb-v*`
+# GitHub Release before publishing the static GitHub Pages artifact.
+
+name: Deploy Website
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "website/**"
+      - ".github/workflows/deploy-website.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy official website (preserving /guard/*)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            website
+
+      - name: Stage website + latest signed /guard/* assets from sigdb-v* release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p pages/guard
+          LATEST_TAG=$(gh release list --limit 30 --json tagName --jq '[.[] | select(.tagName | startswith("sigdb-v"))][0].tagName')
+          [[ "$LATEST_TAG" =~ ^sigdb-v[0-9]{10,14}$ ]] || { echo "::error::no valid sigdb-v* release found (got '$LATEST_TAG')"; exit 1; }
+          echo "Preserving signed signature feed from release: $LATEST_TAG"
+          gh release download "$LATEST_TAG" \
+            --pattern 'manifest.json' \
+            --pattern 'manifest.json.sig' \
+            --pattern 's8db-v*.bundle.zst' \
+            --dir pages/guard
+          shopt -s nullglob
+          bundles=(pages/guard/s8db-v*.bundle.zst)
+          [[ ${#bundles[@]} -eq 1 ]] || { echo "::error::expected exactly one .bundle.zst in $LATEST_TAG"; exit 1; }
+          [[ -s pages/guard/manifest.json ]] || { echo "::error::missing manifest.json"; exit 1; }
+          [[ -s pages/guard/manifest.json.sig ]] || { echo "::error::missing manifest.json.sig"; exit 1; }
+          cp website/index.html pages/index.html
+          touch pages/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
