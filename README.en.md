@@ -33,7 +33,7 @@
 - 🛡️ **Driverless & Zero-BSOD Architecture**: Pure user-mode Rust engine with zero kernel drivers, designed to run safely alongside Windows Defender.
 - ⚡ **4-Stage Fast Scan Funnel + Incremental Cache**: Clean-file SQLite cache accelerates repeat scans → Authenticode trust shortcut → Bloom filter + SQLite hash lookup → ZIP/ISO/TAR unpacking, Office macro / PDF inspection, YARA-X, and PE heuristics.
 - 🔥 **Real-Time Shields & Startup Persistence Audit**: Automatic USB drive scanning, download/startup hot-zone watcher, ransomware canary freeze with one-click UI disposition modal, Windows Run/Scheduled Task audit, scheduled quick scans, and Explorer right-click scan.
-- 🔐 **Ed25519-Signed Signature Updates**: Auto-checks 20 seconds after startup and every 6 hours against our 8-hour signature factory (00:17 / 08:17 / 16:17 UTC+8) with zero-FP gates, anti-rollback protection, and atomic hot-swapping.
+- 🔐 **Ed25519-Signed Signature Updates**: Auto-checks 20 seconds after startup and every 6 hours against our 8-hour signature factory (01:43 / 09:43 / 17:43 UTC+8) with zero-FP gates, anti-rollback protection, and atomic hot-swapping.
 - 🗄️ **Encrypted Quarantine Vault & Exclusions**: ChaCha20-Poly1305 encryption with strict reparse-point refusal (anti-LPE), graphical scan exclusions, and one-click Vault "Restore & Exclude".
 - ☀️ **Clean Light Interface & Native Tray Alerts**: Responsive unified light UI (繁體中文 / English) with 4-color dynamic tray shield icons and Windows native Toast notifications.
 

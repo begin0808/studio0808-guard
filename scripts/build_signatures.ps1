@@ -113,12 +113,31 @@ function Save-Feed([string]$Url, [string]$Destination, [string]$Label, [string]$
     if ($SecretToRedact) { $headers['Auth-Key'] = $SecretToRedact }
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         try {
-            Invoke-WebRequest -Uri $Url -OutFile $Destination -Headers $headers -UseBasicParsing `
-                -TimeoutSec 180 -UserAgent 's8guard-signature-factory' -MaximumRedirection 3
+            $iwrParams = @{
+                Uri                = $Url
+                OutFile            = $Destination
+                Headers            = $headers
+                UseBasicParsing    = $true
+                TimeoutSec         = 180
+                UserAgent          = 's8guard-signature-factory'
+                MaximumRedirection = 3
+            }
+            if ($PSVersionTable.PSVersion.Major -ge 7) {
+                $iwrParams['HttpVersion'] = [Version]'1.1'
+            }
+            Invoke-WebRequest @iwrParams
             break
         } catch {
             $msg = "$_"
             if ($SecretToRedact) { $msg = $msg.Replace($SecretToRedact, '<REDACTED>') }
+            # Fallback to curl.exe (HTTP/1.1) when .NET HttpClient hits transient premature EOF / TLS reset.
+            if ($attempt -eq 3 -and (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
+                $curlHeader = if ($SecretToRedact) { @('-H', "Auth-Key: $SecretToRedact") } else { @() }
+                & curl.exe --silent --show-error --fail --location --http1.1 --max-redirs 3 --max-time 180 --retry 2 --retry-delay 5 -A 's8guard-signature-factory' @curlHeader -o $Destination $Url
+                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $Destination -PathType Leaf) -and (Get-Item -LiteralPath $Destination).Length -gt 0) {
+                    break
+                }
+            }
             if ($attempt -eq 3) { throw "Failed to download $Label after 3 attempts: $msg" }
             Start-Sleep -Seconds (10 * $attempt)
         }
@@ -212,16 +231,35 @@ if ($OfflineFixture) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $mbUrl = "https://mb-api.abuse.ch/v2/files/exports/$authKey/$MalwareBazaarExportFile"
     $tfUrl = "https://threatfox-api.abuse.ch/v2/files/exports/$authKey/$ThreatFoxExportFile"
-    Save-Feed $mbUrl $mbFeed "MalwareBazaar ($MalwareBazaarExportFile)" $authKey
+    $hasPrev = $PreviousHashes -and (Test-Path -LiteralPath $PreviousHashes -PathType Leaf)
+    $liveFeedsSucceeded = 0
+
     try {
-        Save-Feed $tfUrl $tfFeed "ThreatFox ($ThreatFoxExportFile)" $authKey
+        Save-Feed $mbUrl $mbFeed "MalwareBazaar ($MalwareBazaarExportFile)" $authKey
+        $liveFeedsSucceeded++
     } catch {
-        if ("$_" -match '429|Daily download volume' -and $PreviousHashes -and (Test-Path -LiteralPath $PreviousHashes -PathType Leaf)) {
-            Write-Warning "ThreatFox daily download volume limit reached (HTTP 429); carrying forward hashes from PreviousHashes and continuing with MalwareBazaar + curated lists."
-            Set-Content -LiteralPath $tfFeed -Value "# ThreatFox skipped due to daily HTTP 429 limit; previous hashes carried forward" -Encoding UTF8
+        if ($hasPrev) {
+            Write-Warning "MalwareBazaar download failed transiently ($_); carrying forward hashes from PreviousHashes."
+            Set-Content -LiteralPath $mbFeed -Value "# MalwareBazaar skipped after transient error; previous hashes carried forward" -Encoding UTF8
         } else {
             throw
         }
+    }
+
+    try {
+        Save-Feed $tfUrl $tfFeed "ThreatFox ($ThreatFoxExportFile)" $authKey
+        $liveFeedsSucceeded++
+    } catch {
+        if ($hasPrev) {
+            Write-Warning "ThreatFox download failed transiently ($_); carrying forward hashes from PreviousHashes."
+            Set-Content -LiteralPath $tfFeed -Value "# ThreatFox skipped after transient error; previous hashes carried forward" -Encoding UTF8
+        } else {
+            throw
+        }
+    }
+
+    if ($liveFeedsSucceeded -eq 0 -and -not $hasPrev) {
+        throw "All threat feeds failed and no PreviousHashes carry-forward is available (fail-closed)."
     }
 }
 
