@@ -66,6 +66,7 @@ export interface DaemonStatus {
   host_on_battery?: boolean;
   host_fullscreen_busy?: boolean;
   realtime_paused_until?: string | null;
+  last_scheduled_scan_at?: string | null;
   uptime_seconds: number;
 }
 
@@ -209,9 +210,50 @@ export interface NetworkAuditSummary {
   total_connections: number;
   flagged_count: number;
   c2_intel_count: number;
+  domain_intel_count?: number;
   c2_intel_updated_at: string | null;
   duration_ms: number;
   connections: NetworkConnectionItem[];
+}
+
+export interface ProcessMasqueradeItem {
+  pid: number;
+  process_name: string;
+  image_path: string | null;
+  expected_location: string;
+  signer_status: string;
+  risk_level: "malicious" | "suspicious" | string;
+  reason_zh: string;
+  reason_en: string;
+}
+
+export interface ProcessAuditSummary {
+  total_processes: number;
+  verified_system_processes: number;
+  skipped_protected: number;
+  flagged_count: number;
+  duration_ms: number;
+  findings: ProcessMasqueradeItem[];
+}
+
+export interface HostsEntryItem {
+  line_number: number;
+  ip: string;
+  hostname: string;
+  risk_level: "malicious" | "suspicious" | "safe" | string;
+  reason_zh: string | null;
+  reason_en: string | null;
+}
+
+export interface HostsAuditSummary {
+  hosts_path: string;
+  total_entries: number;
+  flagged_count: number;
+  dns_servers: string[];
+  suspicious_dns_servers: string[];
+  domain_intel_count: number;
+  duration_ms: number;
+  entries: HostsEntryItem[];
 }
 
 export interface SecurityPostureCheck {

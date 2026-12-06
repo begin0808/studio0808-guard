@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-audit-hosts-and-dns"
+description = "Enables the audit_hosts_and_dns command without any pre-configured scope."
+commands.allow = ["audit_hosts_and_dns"]
+
+[[permission]]
+identifier = "deny-audit-hosts-and-dns"
+description = "Denies the audit_hosts_and_dns command without any pre-configured scope."
+commands.deny = ["audit_hosts_and_dns"]

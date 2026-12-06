@@ -359,6 +359,13 @@ export function ProtectionPanel() {
             </label>
           </div>
         )}
+        {cfg && (
+          <div className="mt-2 rounded-xl bg-white/80 px-3 py-2 text-xs text-slate-500">
+            {status?.last_scheduled_scan_at
+              ? t("scheduleLastRun", { time: formatDateTime(status.last_scheduled_scan_at) })
+              : t("scheduleNeverRun")}
+          </div>
+        )}
         <div className="mt-2 border-t border-slate-200/60">
           <SettingRow
             title={t("pauseOnBattery")}
@@ -1074,6 +1081,14 @@ export function ReportsPanel() {
     postureReport,
     auditingPosture,
     runPostureAudit,
+    processAudit,
+    auditingProcesses,
+    runProcessAudit,
+    hostsAudit,
+    auditingHosts,
+    resettingHosts,
+    runHostsAudit,
+    resetHostsFile,
     openVirusTotal,
     quarantineDirectFile,
     scanTypeLabel,
@@ -1341,7 +1356,8 @@ export function ReportsPanel() {
                 {t("netAuditStats", {
                   total: networkAudit.total_connections,
                   flagged: networkAudit.flagged_count,
-                  intel: networkAudit.c2_intel_count,
+                  intel: networkAudit.c2_intel_count.toLocaleString(),
+                  domains: (networkAudit.domain_intel_count ?? 0).toLocaleString(),
                   ms: networkAudit.duration_ms,
                 })}
               </div>
@@ -1450,6 +1466,233 @@ export function ReportsPanel() {
                 );
               })}
             </ul>
+          </div>
+        )}
+      </Section>
+
+      {/* Fake system process hunter / masquerading detection (v1.9.0) */}
+      <Section title={t("procAuditTitle")} icon={<UserX size={16} className="text-guard-green" />}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-[220px] flex-1">
+            <p className="text-xs leading-relaxed text-slate-500">{t("procAuditDesc")}</p>
+            {processAudit && (
+              <div className="mt-1 text-xs font-semibold text-slate-700">
+                {t("procAuditStats", {
+                  total: processAudit.total_processes,
+                  verified: processAudit.verified_system_processes,
+                  skipped: processAudit.skipped_protected,
+                  flagged: processAudit.flagged_count,
+                  ms: processAudit.duration_ms,
+                })}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={!connected || auditingProcesses}
+            onClick={() => void runProcessAudit()}
+            className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-50"
+          >
+            {auditingProcesses ? <Loader2 size={14} className="animate-spin" /> : <UserX size={14} />}
+            {auditingProcesses ? t("procAuditRunning") : t("procAuditRun")}
+          </button>
+        </div>
+
+        {processAudit === null ? (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 py-5 text-center text-xs text-slate-400">
+            {t("procAuditEmpty")}
+          </div>
+        ) : processAudit.findings.length === 0 ? (
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-3 text-xs font-medium text-emerald-800">
+            <CheckCircle2 size={15} className="shrink-0 text-guard-green" />
+            <span>{t("procAuditClean")}</span>
+          </div>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {processAudit.findings.map((hit, idx) => {
+              const isDanger = hit.risk_level === "malicious";
+              return (
+                <li
+                  key={`${hit.pid}-${hit.process_name}-${idx}`}
+                  className={[
+                    "rounded-xl border p-3 text-xs shadow-sm",
+                    isDanger ? "border-rose-300 bg-rose-50/60" : "border-amber-300 bg-amber-50/40",
+                  ].join(" ")}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700">
+                        PID {hit.pid}
+                      </span>
+                      <SafeText text={hit.process_name} className="font-semibold text-slate-900" />
+                      <span className="font-mono text-[11px] text-slate-600">{hit.signer_status}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={[
+                          "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                          isDanger ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-800",
+                        ].join(" ")}
+                      >
+                        {isDanger ? t("procRiskMalicious") : t("procRiskSuspicious")}
+                      </span>
+                      {hit.image_path && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void quarantineDirectFile(
+                              hit.image_path!,
+                              isDanger ? "Process.Masquerading.SystemBinary" : "Process.TypoSquat.Lookalike",
+                            )
+                          }
+                          className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                        >
+                          {t("quarantine")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {hit.image_path && (
+                    <SafeText
+                      text={hit.image_path}
+                      title
+                      className="selectable mt-1 block truncate font-mono text-[11px] text-slate-500"
+                    />
+                  )}
+                  <div className={`mt-1 font-medium ${isDanger ? "text-rose-700" : "text-amber-700"}`}>
+                    {lang === "en" ? hit.reason_en : hit.reason_zh}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Section>
+
+      {/* Hosts file hijack & DNS anomaly auditor (v1.9.0) */}
+      <Section title={t("hostsAuditTitle")} icon={<FileKey2 size={16} className="text-guard-green" />}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-[220px] flex-1">
+            <p className="text-xs leading-relaxed text-slate-500">{t("hostsAuditDesc")}</p>
+            {hostsAudit && (
+              <div className="mt-1 text-xs font-semibold text-slate-700">
+                {t("hostsAuditStats", {
+                  total: hostsAudit.total_entries,
+                  flagged: hostsAudit.flagged_count,
+                  dns: hostsAudit.dns_servers.length,
+                  domains: hostsAudit.domain_intel_count.toLocaleString(),
+                  ms: hostsAudit.duration_ms,
+                })}
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!connected || auditingHosts}
+              onClick={() => void runHostsAudit()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-50"
+            >
+              {auditingHosts ? <Loader2 size={14} className="animate-spin" /> : <FileKey2 size={14} />}
+              {auditingHosts ? t("hostsAuditRunning") : t("hostsAuditRun")}
+            </button>
+            {hostsAudit && hostsAudit.flagged_count > 0 && (
+              <button
+                type="button"
+                disabled={!connected || resettingHosts}
+                onClick={() => void resetHostsFile()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-500 disabled:opacity-50"
+              >
+                {resettingHosts ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
+                {resettingHosts ? t("hostsResetRunning") : t("hostsResetBtn")}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {hostsAudit === null ? (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 py-5 text-center text-xs text-slate-400">
+            {t("hostsAuditEmpty")}
+          </div>
+        ) : (
+          <div className="mt-3 space-y-2.5">
+            {hostsAudit.dns_servers.length > 0 && (
+              <div className="rounded-xl border border-slate-200/70 bg-white px-3.5 py-2.5 text-xs">
+                <span className="font-semibold text-slate-600">{t("hostsAuditDnsLabel")}：</span>
+                <span className="selectable font-mono text-slate-700">{hostsAudit.dns_servers.join(", ")}</span>
+                {hostsAudit.suspicious_dns_servers.length > 0 && (
+                  <div className="mt-1 font-semibold text-rose-700">
+                    {t("hostsAuditDnsAlert")} ({hostsAudit.suspicious_dns_servers.join(", ")})
+                  </div>
+                )}
+              </div>
+            )}
+
+            {hostsAudit.entries.length === 0 ? (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-3 text-xs font-medium text-emerald-800">
+                <CheckCircle2 size={15} className="shrink-0 text-guard-green" />
+                <span>{t("hostsAuditNoEntries")}</span>
+              </div>
+            ) : (
+              <>
+                {hostsAudit.flagged_count === 0 && hostsAudit.suspicious_dns_servers.length === 0 && (
+                  <div className="flex items-center gap-2 rounded-xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+                    <CheckCircle2 size={15} className="shrink-0 text-guard-green" />
+                    <span>{t("hostsAuditClean")}</span>
+                  </div>
+                )}
+                <ul className="max-h-60 space-y-1.5 overflow-auto">
+                  {hostsAudit.entries.map((entry, idx) => {
+                    const isDanger = entry.risk_level === "malicious";
+                    const isWarn = entry.risk_level === "suspicious";
+                    return (
+                      <li
+                        key={`${entry.line_number}-${entry.hostname}-${idx}`}
+                        className={[
+                          "rounded-xl border bg-white p-2.5 text-xs shadow-sm",
+                          isDanger
+                            ? "border-rose-300 bg-rose-50/60"
+                            : isWarn
+                              ? "border-amber-300 bg-amber-50/40"
+                              : "border-slate-200/70",
+                        ].join(" ")}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 font-mono">
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">
+                              L{entry.line_number}
+                            </span>
+                            <SafeText text={entry.ip} className="font-semibold text-slate-700" />
+                            <SafeText text={entry.hostname} className="text-slate-900" />
+                          </div>
+                          <span
+                            className={[
+                              "rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                              isDanger
+                                ? "bg-rose-100 text-rose-700"
+                                : isWarn
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-emerald-100 text-emerald-700",
+                            ].join(" ")}
+                          >
+                            {isDanger
+                              ? t("postureFail")
+                              : isWarn
+                                ? t("netRiskSuspicious")
+                                : t("netRiskSafe")}
+                          </span>
+                        </div>
+                        {(entry.reason_zh || entry.reason_en) && (
+                          <div className={`mt-1 font-medium ${isDanger ? "text-rose-700" : "text-amber-700"}`}>
+                            {lang === "en" ? (entry.reason_en ?? entry.reason_zh) : (entry.reason_zh ?? entry.reason_en)}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
           </div>
         )}
       </Section>

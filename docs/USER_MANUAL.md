@@ -101,12 +101,16 @@ Studio0808 Guard 採響應式單一明亮介面（支援自由縮放與 **繁體
 1. **Windows 主機安全體檢評分（0–100 分）**：
    - 純唯讀登錄檔健檢 UAC、Windows 防火牆、Defender、遠端桌面 RDP/NLA、SMBv1 勒索漏洞協定、SmartScreen 與 Studio0808 Guard 護盾狀態，給予 **A–D 安全等級** 與具體修復建議。
 2. **背景網路外連與 C2 木馬監控**：
-   - 免防火牆驅動即時盤點所有程序的對外 TCP 連線，自動比對免費 **abuse.ch Feodo Tracker** 殭屍網路 C2 IP 黑名單、系統腳本工具（PowerShell/mshta/certutil 等）外連與常見後門埠號；發現異常可直接隔離對應執行檔。
-3. **執行中程序記憶體無檔掃描（YARA-X）**：
-   - 唯讀掃描非系統使用者程序的私有可執行記憶體區段，免驅動偵測反射式 DLL 注入與記憶體載荷。
-4. **開機啟動項、服務與瀏覽器擴充清查**：
+   - 免防火牆驅動即時盤點所有程序的對外 TCP 連線，自動比對免費 **abuse.ch Feodo Tracker + ThreatFox + URLhaus** 惡意 C2 IP 與網域情資、系統腳本工具（PowerShell/mshta/certutil 等）外連與常見後門埠號；發現異常可直接隔離對應執行檔。
+3. **假冒系統程序獵捕（Process Masquerading Hunter，`v1.9.0`）**：
+   - 驗證 `svchost.exe`、`lsass.exe`、`csrss.exe`、`explorer.exe`、`services.exe` 等關鍵 Windows 核心程序是否執行於預期系統目錄且具備有效微軟官方 Authenticode 數位簽章，同時抓出 1 字元錯字偽裝（例如 `scvhost.exe`、`svch0st.exe`、`lsas.exe`）。
+4. **Hosts 檔釣魚竄改與 DNS 異常稽核（`v1.9.0`）**：
+   - 解析 `C:\Windows\System32\drivers\etc\hosts`，揪出阻斷防毒更新（AV-blinding）或將銀行／帳號網域導向惡意 IP 的釣魚規則，同步比對本機 DNS 伺服器與 ThreatFox／URLhaus 情資；發現異常時可先自動備份再一鍵還原乾淨預設 `hosts` 檔。
+5. **執行中程序記憶體無檔掃描（YARA-X）**：
+   - 唯讀掃描非系統使用者程序的私有可執行記憶體區段，免驅動偵測反射式 DLL 注入、記憶體載荷，並搭配最新竊密木馬（Infostealer）、ClickFix 假驗證碼剪貼簿釣魚與加密貨幣剪貼簿劫持規則。
+6. **開機啟動項、服務與瀏覽器擴充清查**：
    - 唯讀清查 Run/RunOnce、啟動資料夾、排程工作、非系統自動啟動服務、IFEO 映像劫持、Winlogon 登入劫持，以及 Chrome / Edge / Brave 高風險權限擴充功能。
-5. **SQLite 歷史紀錄與安全報告匯出**：
+7. **SQLite 歷史紀錄與安全報告匯出**：
    - 背景服務永久保存最近 500 筆掃描歷史，並支援一鍵匯出 **可列印 HTML 報告**、**Excel 防公式注入 CSV** 或 **JSON 稽核檔**；威脅紀錄與隔離項目均提供一鍵 **VirusTotal（只送 SHA-256，絕不上傳檔案）** 查詢連結。
 
 ---

@@ -22,8 +22,9 @@ pub use config::{
 };
 pub use error::S8Error;
 pub use ipc::{
-    decode_ndjson, encode_ndjson, DaemonStatus, FrozenProcessInfo, IpcEvent, IpcRequest,
-    IpcResponse, MemoryScanFinding, MemoryScanSummary, NetworkAuditSummary, NetworkConnectionItem,
+    decode_ndjson, encode_ndjson, DaemonStatus, FrozenProcessInfo, HostsAuditSummary,
+    HostsEntryItem, IpcEvent, IpcRequest, IpcResponse, MemoryScanFinding, MemoryScanSummary,
+    NetworkAuditSummary, NetworkConnectionItem, ProcessAuditSummary, ProcessMasqueradeItem,
     SecurityPostureCheck, SecurityPostureReport, StartupAuditItem, IPC_PAYLOAD_LIMIT_ERROR,
     MAX_IPC_MESSAGE_BYTES,
 };

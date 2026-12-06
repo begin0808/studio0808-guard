@@ -7,7 +7,8 @@
 > 輕量、無驅動、零隱私外洩的 Rust 開源 Windows 防毒軟體，與 Windows Defender 和平共存。
 
 [![Website](https://img.shields.io/badge/Website-studio0808--guard-16a34a)](https://begin0808.github.io/studio0808-guard/)
-[![CI Security](https://img.shields.io/badge/CI-fmt%20%C2%B7%20clippy%20%C2%B7%20test%20%C2%B7%20audit-blue)](.github/workflows/ci-security.yml)
+[![CI Security](https://github.com/begin0808/studio0808-guard/actions/workflows/ci-security.yml/badge.svg)](https://github.com/begin0808/studio0808-guard/actions/workflows/ci-security.yml)
+[![CodeQL](https://github.com/begin0808/studio0808-guard/actions/workflows/codeql.yml/badge.svg)](https://github.com/begin0808/studio0808-guard/actions/workflows/codeql.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-brightgreen.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20(x64)-0078D6)
 
@@ -20,7 +21,7 @@
 1. 前往 **[GitHub Releases](https://github.com/begin0808/studio0808-guard/releases)**（或從[官網](https://begin0808.github.io/studio0808-guard/)一鍵下載）取得最新版 `Studio0808 Guard_<版本>_x64-setup.exe` 與 `SHA256SUMS.txt`。
 2. 建議於 PowerShell 核對檔案雜湊值：
    ```powershell
-   (Get-FileHash '.\Studio0808.Guard_1.8.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash '.\Studio0808.Guard_1.9.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
    ```
 3. 執行安裝精靈（支援**繁體中文**與 **English** 介面），安裝完成即可開始防護；解除安裝時會自動停止服務並清乾淨所有勒索誘餌檔，不留殘檔。
 
@@ -30,11 +31,24 @@
 
 ---
 
+## 實機介面截圖
+
+### 主介面（一鍵電腦健檢與即時防護）
+![Studio0808 Guard 主介面](docs/screenshots/dashboard-home.png)
+
+### Windows 安全體檢評分（0–100 分）與弱點建議
+![Studio0808 Guard 安全體檢評分](docs/screenshots/security-posture.png)
+
+### 背景網路外連 C2 監控 · 假冒系統程序獵捕 · Hosts／DNS 稽核
+![Studio0808 Guard 網路與藍隊稽核](docs/screenshots/network-process-hosts.png)
+
+---
+
 ## 核心特色
 
 - 🛡️ **無核心驅動、零藍屏風險**：純 User-Mode 架構，不掛載任何 Kernel 驅動，可與 Windows Defender 和平並行。
-- ⚡ **四階段快速掃描與無檔記憶體偵測**：安全快篩＋SQLite 增量快取加速二次掃描 → 數位簽章信任 → Bloom Filter＋SQLite 秒判 → ZIP/7z/GZIP/TAR.GZ/ISO 防炸彈解包、`.lnk` 捷徑與 NTFS ADS 隱藏資料流解析、Office 巨集／PDF 惡意動作、執行中程序記憶體 YARA-X 掃描與 PE 啟發式分析；0-byte 空檔雙重硬保護永不誤判。
-- 🔥 **全方位即時防禦與藍隊體檢**：隨身碟自動掃描、熱區監控（系統匣 15m/1h 暫停自動恢復）、自訂勒索誘餌資料夾＋凍結彈窗、背景網路外連 Feodo C2 監控、Windows 安全體檢評分（0–100 分）、啟動項／服務／IFEO／Winlogon／瀏覽器擴充清查、筆電省電／全螢幕免打擾、拖放掃描與 HTML/CSV/JSON 報告匯出。
+- ⚡ **四階段快速掃描與無檔記憶體偵測**：安全快篩＋SQLite 增量快取加速二次掃描 → 數位簽章信任 → Bloom Filter＋SQLite 秒判 → ZIP/7z/GZIP/TAR.GZ/ISO 防炸彈解包、`.lnk` 捷徑與 NTFS ADS 隱藏資料流解析、Office 巨集／PDF 惡意動作、執行中程序記憶體 YARA-X 掃描、竊密木馬（Infostealer）／ClickFix 剪貼簿釣魚規則與 PE 啟發式分析；0-byte 空檔雙重硬保護永不誤判。
+- 🔥 **全方位即時防禦與藍隊體檢**：隨身碟自動掃描、熱區監控（系統匣 15m/1h 暫停自動恢復）、跨重開機排程自動掃描與逾期補跑、自訂勒索誘餌資料夾＋凍結彈窗、背景網路外連 **Feodo + ThreatFox + URLhaus** C2 情資監控、**假冒系統程序獵捕（路徑／微軟簽章／錯字偽裝）**、**Hosts 檔釣魚竄改與 DNS 稽核（含一鍵備份還原）**、Windows 安全體檢評分（0–100 分）、啟動項／服務／IFEO／Winlogon／瀏覽器擴充清查、筆電省電／全螢幕免打擾、拖放掃描與 HTML/CSV/JSON 報告匯出。
 - 🔐 **Ed25519 簽章病毒碼**：開機啟動 20 秒自動檢查更新，平時每 6 小時自動同步官網每 8 小時發布（台灣時間 01:43 / 09:43 / 17:43）之簽章病毒碼，搭配防降級原子熱切換。
 - 🗄️ **加密隔離保險箱與排除清單**：以 ChaCha20-Poly1305 加密鎖存威脅，支援一鍵「還原並排除」與圖形化掃描排除清單，全程拒絕跟隨 Symlink／Junction（Anti-LPE）。
 - ☀️ **明亮樸實介面與系統匣原生通知**：支援自由縮放與繁中／English 切換，系統匣四色盾牌隨狀態即時變色並以 Windows 原生 Toast 通知回報背景掃描與威脅事件。

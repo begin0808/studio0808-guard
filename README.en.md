@@ -7,7 +7,8 @@
 > A lightweight, driverless, privacy-first open-source antivirus for Windows — built in Rust to coexist peacefully with Windows Defender.
 
 [![Website](https://img.shields.io/badge/Website-studio0808--guard-16a34a)](https://begin0808.github.io/studio0808-guard/)
-[![CI Security](https://img.shields.io/badge/CI-fmt%20%C2%B7%20clippy%20%C2%B7%20test%20%C2%B7%20audit-blue)](.github/workflows/ci-security.yml)
+[![CI Security](https://github.com/begin0808/studio0808-guard/actions/workflows/ci-security.yml/badge.svg)](https://github.com/begin0808/studio0808-guard/actions/workflows/ci-security.yml)
+[![CodeQL](https://github.com/begin0808/studio0808-guard/actions/workflows/codeql.yml/badge.svg)](https://github.com/begin0808/studio0808-guard/actions/workflows/codeql.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-brightgreen.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20(x64)-0078D6)
 
@@ -20,7 +21,7 @@
 1. Download the latest `Studio0808 Guard_<version>_x64-setup.exe` and `SHA256SUMS.txt` from **[GitHub Releases](https://github.com/begin0808/studio0808-guard/releases)** (or via the 1-click button on the [official website](https://begin0808.github.io/studio0808-guard/)).
 2. Verify integrity in PowerShell:
    ```powershell
-   (Get-FileHash '.\Studio0808.Guard_1.8.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash '.\Studio0808.Guard_1.9.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
    ```
 3. Run the installer wizard (supports both **English** and **Traditional Chinese**). Uninstalling automatically stops the background service and cleans up all ransomware canary files.
 
@@ -30,11 +31,24 @@
 
 ---
 
+## Screenshots
+
+### Main Dashboard (One-Click Health Check & Real-Time Protection)
+![Studio0808 Guard Main Dashboard](docs/screenshots/dashboard-home.png)
+
+### Windows Security Posture Health Check (0–100 Score)
+![Studio0808 Guard Security Posture Score](docs/screenshots/security-posture.png)
+
+### Outbound C2 Monitor · Fake System Process Hunter · Hosts & DNS Audit
+![Studio0808 Guard Network, Process & Hosts Audit](docs/screenshots/network-process-hosts.png)
+
+---
+
 ## Key Features
 
 - 🛡️ **Driverless & Zero-BSOD Architecture**: Pure user-mode Rust engine with zero kernel drivers, designed to run safely alongside Windows Defender.
-- ⚡ **4-Stage Fast Scan Funnel + Fileless Memory YARA-X**: Clean-file SQLite cache accelerates repeat scans → Authenticode trust shortcut → Bloom filter + SQLite hash lookup → ZIP/7z/GZIP/TAR.GZ/ISO unpacking, `.lnk` & NTFS ADS inspection, Office macro / PDF analysis, live process memory YARA-X scanning, and PE heuristics.
-- 🔥 **Real-Time Shields, C2 Network Monitor & Posture Score**: USB auto-scan, pausable hot-zone watcher (15m/1h auto-resume), custom ransomware canary folders + freeze modal, live outbound Feodo Tracker C2 monitor, 0–100 Windows security posture health check, Run/Tasks/Services/IFEO/Winlogon/Browser extension audit, drag-and-drop scanning, SHA-256 verified app self-updater, and HTML/CSV/JSON report export.
+- ⚡ **4-Stage Fast Scan Funnel + Fileless Memory YARA-X**: Clean-file SQLite cache accelerates repeat scans → Authenticode trust shortcut → Bloom filter + SQLite hash lookup → ZIP/7z/GZIP/TAR.GZ/ISO unpacking, `.lnk` & NTFS ADS inspection, Office macro / PDF analysis, live process memory YARA-X scanning, Infostealer / ClickFix / Crypto-Clipper YARA-X rules, and PE heuristics.
+- 🔥 **Real-Time Shields & Complete Blue-Team Audits**: USB auto-scan, pausable hot-zone watcher (15m/1h auto-resume), reboot-persistent scheduled auto-scans with overdue catch-up, custom ransomware canary folders + freeze modal, live outbound **Feodo + ThreatFox + URLhaus** C2 monitor, **Fake System Process Hunter (path / Microsoft signature / typo-squat detection)**, **Windows Hosts Hijack & DNS Audit (with 1-click backup & reset)**, 0–100 Windows security posture health check, Run/Tasks/Services/IFEO/Winlogon/Browser extension audit, drag-and-drop scanning, SHA-256 verified app self-updater, and HTML/CSV/JSON report export.
 - 🔐 **Ed25519-Signed Signature Updates**: Auto-checks 20 seconds after startup and every 6 hours against our 8-hour signature factory (01:43 / 09:43 / 17:43 UTC+8) with zero-FP gates, anti-rollback protection, and atomic hot-swapping.
 - 🗄️ **Encrypted Quarantine Vault & Exclusions**: ChaCha20-Poly1305 encryption with strict reparse-point refusal (anti-LPE), graphical scan exclusions, and one-click Vault "Restore & Exclude".
 - ☀️ **Clean Light Interface & Native Tray Alerts**: Responsive unified light UI (繁體中文 / English) with 4-color dynamic tray shield icons and Windows native Toast notifications.

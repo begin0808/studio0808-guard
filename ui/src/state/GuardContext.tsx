@@ -35,10 +35,12 @@ import type {
   DaemonStatus,
   FileScanReport,
   FrozenProcessInfo,
+  HostsAuditSummary,
   IpcEvent,
   LaunchInfo,
   MemoryScanSummary,
   NetworkAuditSummary,
+  ProcessAuditSummary,
   QuarantineEntry,
   ScanSummary,
   ScanType,
@@ -124,6 +126,11 @@ interface GuardState {
   auditingNetwork: boolean;
   postureReport: SecurityPostureReport | null;
   auditingPosture: boolean;
+  processAudit: ProcessAuditSummary | null;
+  auditingProcesses: boolean;
+  hostsAudit: HostsAuditSummary | null;
+  auditingHosts: boolean;
+  resettingHosts: boolean;
   draggingFiles: boolean;
   launching: boolean;
   launchInfo: LaunchInfo | null;
@@ -160,6 +167,9 @@ interface GuardActions {
   runMemoryScan: () => Promise<void>;
   runNetworkAudit: () => Promise<void>;
   runPostureAudit: () => Promise<void>;
+  runProcessAudit: () => Promise<void>;
+  runHostsAudit: () => Promise<void>;
+  resetHostsFile: () => Promise<void>;
   pauseRealtime: (minutes: number) => Promise<void>;
   resumeRealtime: () => Promise<void>;
   openVirusTotal: (sha256: string) => Promise<void>;
@@ -254,6 +264,11 @@ export function GuardProvider({ children }: { children: ReactNode }) {
   const [auditingNetwork, setAuditingNetwork] = useState(false);
   const [postureReport, setPostureReport] = useState<SecurityPostureReport | null>(null);
   const [auditingPosture, setAuditingPosture] = useState(false);
+  const [processAudit, setProcessAudit] = useState<ProcessAuditSummary | null>(null);
+  const [auditingProcesses, setAuditingProcesses] = useState(false);
+  const [hostsAudit, setHostsAudit] = useState<HostsAuditSummary | null>(null);
+  const [auditingHosts, setAuditingHosts] = useState(false);
+  const [resettingHosts, setResettingHosts] = useState(false);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchInfo, setLaunchInfo] = useState<LaunchInfo | null>(null);
@@ -1010,6 +1025,54 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     }
   }, [auditingPosture, toastError]);
 
+  const runProcessAudit = useCallback(async () => {
+    if (auditingProcesses) return;
+    setAuditingProcesses(true);
+    try {
+      const summary = await api.auditProcessMasquerading();
+      setProcessAudit(summary);
+      if (summary.flagged_count > 0) {
+        toast("warn", tNow("procAuditFoundToast", { n: summary.flagged_count }));
+      }
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setAuditingProcesses(false);
+    }
+  }, [auditingProcesses, toast, toastError]);
+
+  const runHostsAudit = useCallback(async () => {
+    if (auditingHosts) return;
+    setAuditingHosts(true);
+    try {
+      const summary = await api.auditHostsAndDns();
+      setHostsAudit(summary);
+      const totalRisk = summary.flagged_count + summary.suspicious_dns_servers.length;
+      if (totalRisk > 0) {
+        toast("warn", tNow("hostsAuditFoundToast", { n: totalRisk }));
+      }
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setAuditingHosts(false);
+    }
+  }, [auditingHosts, toast, toastError]);
+
+  const resetHostsFile = useCallback(async () => {
+    if (resettingHosts) return;
+    setResettingHosts(true);
+    try {
+      const backupPath = await api.resetHostsFile();
+      toast("success", tNow("hostsResetToast", { path: backupPath }));
+      const refreshed = await api.auditHostsAndDns();
+      setHostsAudit(refreshed);
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setResettingHosts(false);
+    }
+  }, [resettingHosts, toast, toastError]);
+
   const pauseRealtime = useCallback(
     async (minutes: number) => {
       try {
@@ -1366,6 +1429,11 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     auditingNetwork,
     postureReport,
     auditingPosture,
+    processAudit,
+    auditingProcesses,
+    hostsAudit,
+    auditingHosts,
+    resettingHosts,
     draggingFiles,
     launching,
     launchInfo,
@@ -1402,6 +1470,9 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     runMemoryScan,
     runNetworkAudit,
     runPostureAudit,
+    runProcessAudit,
+    runHostsAudit,
+    resetHostsFile,
     pauseRealtime,
     resumeRealtime,
     openVirusTotal,

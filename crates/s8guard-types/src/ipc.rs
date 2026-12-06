@@ -37,6 +37,8 @@ pub struct DaemonStatus {
     pub host_fullscreen_busy: bool,
     #[serde(default)]
     pub realtime_paused_until: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_scheduled_scan_at: Option<DateTime<Utc>>,
     pub uptime_seconds: u64,
 }
 
@@ -109,9 +111,59 @@ pub struct NetworkAuditSummary {
     pub total_connections: u32,
     pub flagged_count: u32,
     pub c2_intel_count: u32,
+    #[serde(default)]
+    pub domain_intel_count: u32,
     pub c2_intel_updated_at: Option<DateTime<Utc>>,
     pub duration_ms: u64,
     pub connections: Vec<NetworkConnectionItem>,
+}
+
+/// Single masquerading or typo-squatting Windows process finding (`v1.9.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessMasqueradeItem {
+    pub pid: u32,
+    pub process_name: String,
+    pub image_path: Option<PathBuf>,
+    pub expected_location: String,
+    pub signer_status: String,
+    pub risk_level: String,
+    pub reason_zh: String,
+    pub reason_en: String,
+}
+
+/// Summary returned by an on-demand Windows process masquerading audit (`v1.9.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessAuditSummary {
+    pub total_processes: u32,
+    pub verified_system_processes: u32,
+    pub skipped_protected: u32,
+    pub flagged_count: u32,
+    pub duration_ms: u64,
+    pub findings: Vec<ProcessMasqueradeItem>,
+}
+
+/// Single parsed entry from Windows `hosts` file with risk assessment (`v1.9.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostsEntryItem {
+    pub line_number: u32,
+    pub ip: String,
+    pub hostname: String,
+    pub risk_level: String,
+    pub reason_zh: Option<String>,
+    pub reason_en: Option<String>,
+}
+
+/// Summary returned by an on-demand Windows `hosts` & DNS hijack audit (`v1.9.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostsAuditSummary {
+    pub hosts_path: PathBuf,
+    pub total_entries: u32,
+    pub flagged_count: u32,
+    pub dns_servers: Vec<String>,
+    pub suspicious_dns_servers: Vec<String>,
+    pub domain_intel_count: u32,
+    pub duration_ms: u64,
+    pub entries: Vec<HostsEntryItem>,
 }
 
 /// Single Windows host security posture check contributing to the 0–100 health score (`v1.8.0`).
@@ -185,6 +237,9 @@ pub enum IpcRequest {
     AuditStartupItems,
     AuditNetworkConnections,
     AuditSecurityPosture,
+    AuditProcessMasquerading,
+    AuditHostsAndDns,
+    ResetHostsFile,
     ListScanHistory {
         limit: u32,
     },
@@ -251,6 +306,11 @@ pub enum IpcResponse {
     },
     NetworkAudit(NetworkAuditSummary),
     SecurityPosture(SecurityPostureReport),
+    ProcessAudit(ProcessAuditSummary),
+    HostsAudit(HostsAuditSummary),
+    HostsReset {
+        backup_path: PathBuf,
+    },
     ScanHistory {
         entries: Vec<ScanSummary>,
     },

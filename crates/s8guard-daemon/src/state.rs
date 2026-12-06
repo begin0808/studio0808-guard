@@ -21,10 +21,11 @@ use s8guard_core::{
 };
 use s8guard_pal::PlatformSecurity;
 use s8guard_types::{
-    AppConfig, DaemonStatus, FrozenProcessInfo, IpcEvent, IpcRequest, IpcResponse,
-    MemoryScanFinding, MemoryScanSummary, NetworkAuditSummary, NetworkConnectionItem, S8Error,
-    ScanSummary, ScanType, ScanVerdict, SecurityPostureCheck, SecurityPostureReport,
-    StartupAuditItem, ThreatSeverity, MAX_EXCLUDED_PATHS,
+    AppConfig, DaemonStatus, FrozenProcessInfo, HostsAuditSummary, HostsEntryItem, IpcEvent,
+    IpcRequest, IpcResponse, MemoryScanFinding, MemoryScanSummary, NetworkAuditSummary,
+    NetworkConnectionItem, ProcessAuditSummary, ProcessMasqueradeItem, S8Error, ScanSummary,
+    ScanType, ScanVerdict, SecurityPostureCheck, SecurityPostureReport, StartupAuditItem,
+    ThreatSeverity, MAX_EXCLUDED_PATHS,
 };
 use s8guard_updater::{SignatureUpdater, UpdateOptions, VerifyingKey};
 use tokio::sync::{broadcast, Mutex as AsyncMutex};
@@ -160,6 +161,7 @@ pub struct DispatchOutcome {
 #[derive(Default)]
 struct C2BlocklistCache {
     ips: HashSet<Ipv4Addr>,
+    domains: HashSet<String>,
     updated_at: Option<DateTime<Utc>>,
 }
 
@@ -183,6 +185,7 @@ pub struct DaemonState {
     clean_cache: Option<Arc<CleanFileCache>>,
     history_store: Option<Arc<ScanHistoryStore>>,
     realtime_paused_until: Arc<RwLock<Option<DateTime<Utc>>>>,
+    last_scheduled_scan_at: Arc<RwLock<Option<DateTime<Utc>>>>,
     c2_blocklist: Arc<RwLock<C2BlocklistCache>>,
 }
 
@@ -321,7 +324,10 @@ impl DaemonState {
         )?);
 
         let c2_cache_path = paths.db_dir.join("c2_blocklist.txt");
-        let initial_c2 = load_cached_c2_blocklist(&c2_cache_path);
+        let domain_cache_path = paths.db_dir.join("malicious_domains.txt");
+        let initial_c2 = load_cached_c2_blocklist(&c2_cache_path, &domain_cache_path);
+        let last_sched_path = paths.db_dir.join("scheduled_scan_last_run.txt");
+        let initial_last_sched = load_persisted_timestamp(&last_sched_path);
 
         Ok(Arc::new(Self {
             paths,
@@ -342,6 +348,7 @@ impl DaemonState {
             clean_cache,
             history_store,
             realtime_paused_until: Arc::new(RwLock::new(None)),
+            last_scheduled_scan_at: Arc::new(RwLock::new(initial_last_sched)),
             c2_blocklist: Arc::new(RwLock::new(initial_c2)),
         }))
     }
@@ -522,6 +529,7 @@ impl DaemonState {
             host_on_battery,
             host_fullscreen_busy,
             realtime_paused_until: self.active_realtime_pause_until(),
+            last_scheduled_scan_at: self.last_scheduled_scan_at.read().ok().and_then(|g| *g),
             uptime_seconds: self.started_at.elapsed().as_secs(),
         })
     }
@@ -862,6 +870,33 @@ impl DaemonState {
                 }
             }
 
+            IpcRequest::AuditProcessMasquerading => {
+                info!(client_pid = ?peer.pid, "process masquerading & fake system binary audit requested");
+                let resp = self.execute_process_masquerading_audit().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::AuditHostsAndDns => {
+                info!(client_pid = ?peer.pid, "Windows hosts file & DNS hijack audit requested");
+                let resp = self.execute_hosts_and_dns_audit().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ResetHostsFile => {
+                info!(client_pid = ?peer.pid, "AUDIT: ResetHostsFile requested");
+                let resp = self.execute_reset_hosts_file().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
             IpcRequest::ListScanHistory { limit } => {
                 let entries = match &self.history_store {
                     Some(store) => {
@@ -987,6 +1022,13 @@ impl DaemonState {
         let Ok(cfg) = self.current_config() else {
             return;
         };
+        if last_run_local.is_none() {
+            if let Ok(guard) = self.last_scheduled_scan_at.read() {
+                if let Some(prev_utc) = *guard {
+                    *last_run_local = Some(prev_utc.with_timezone(&Local));
+                }
+            }
+        }
         let now_local = Local::now();
         if !is_scheduled_scan_due(&cfg, now_local, *last_run_local) {
             return;
@@ -1019,7 +1061,13 @@ impl DaemonState {
             }
         };
 
+        let now_utc = now_local.with_timezone(&Utc);
         *last_run_local = Some(now_local);
+        if let Ok(mut guard) = self.last_scheduled_scan_at.write() {
+            *guard = Some(now_utc);
+        }
+        let persist_path = self.paths.db_dir.join("scheduled_scan_last_run.txt");
+        let _ = std::fs::write(&persist_path, now_utc.to_rfc3339().as_bytes());
         info!(
             %job_id,
             hour = cfg.scheduled_scan_hour,
@@ -1670,12 +1718,18 @@ impl DaemonState {
         }
     }
 
-    /// Refreshes the free abuse.ch Feodo Tracker C2 IP blocklist if stale (> 6 hours)
-    /// and `offline_mode == false` (`v1.8.0`). Fails open to cached data on network error.
+    /// Refreshes free abuse.ch threat intelligence feeds (Feodo Tracker C2 IPs,
+    /// ThreatFox recent IP:port & domains, URLhaus malicious hostfile) if stale (> 6 hours)
+    /// and `offline_mode == false` (`v1.9.0`). Fails open to cached data on network error.
     async fn refresh_c2_blocklist_if_stale(self: &Arc<Self>) {
         const FEODO_URL: &str =
             "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt";
-        const MAX_FEED_BYTES: u64 = 512 * 1024;
+        const THREATFOX_IP_URL: &str = "https://threatfox.abuse.ch/export/csv/ip-port/recent/";
+        const THREATFOX_DOMAINS_URL: &str = "https://threatfox.abuse.ch/export/csv/domains/recent/";
+        const URLHAUS_HOSTS_URL: &str = "https://urlhaus.abuse.ch/downloads/hostfile/";
+        const MAX_FEED_BYTES: u64 = 2 * 1024 * 1024;
+        const MAX_CACHED_IPS: usize = 50_000;
+        const MAX_CACHED_DOMAINS: usize = 100_000;
 
         let Ok(cfg) = self.current_config() else {
             return;
@@ -1684,7 +1738,7 @@ impl DaemonState {
             return;
         }
         let needs_refresh = self.c2_blocklist.read().ok().is_none_or(|g| {
-            g.ips.is_empty()
+            (g.ips.is_empty() && g.domains.is_empty())
                 || g.updated_at
                     .is_none_or(|ts| Utc::now().signed_duration_since(ts).num_hours() >= 6)
         });
@@ -1692,52 +1746,101 @@ impl DaemonState {
             return;
         }
 
-        let cache_path = self.paths.db_dir.join("c2_blocklist.txt");
-        let fetched = tokio::task::spawn_blocking(move || -> Option<HashSet<Ipv4Addr>> {
-            use std::io::Read;
-            let client = reqwest::blocking::Client::builder()
-                .timeout(Duration::from_secs(6))
-                .redirect(reqwest::redirect::Policy::limited(3))
-                .user_agent(format!("s8guard-daemon/{}", env!("CARGO_PKG_VERSION")))
-                .build()
-                .ok()?;
-            let resp = client.get(FEODO_URL).send().ok()?;
-            if !resp.status().is_success() {
-                return None;
-            }
-            let mut body = Vec::new();
-            resp.take(MAX_FEED_BYTES).read_to_end(&mut body).ok()?;
-            let text = String::from_utf8_lossy(&body);
-            let ips = parse_ipv4_blocklist(&text);
-            if ips.is_empty() {
-                return None;
-            }
-            let _ = std::fs::write(&cache_path, text.as_bytes());
-            Some(ips)
-        })
-        .await
-        .ok()
-        .flatten();
+        let ip_cache_path = self.paths.db_dir.join("c2_blocklist.txt");
+        let domain_cache_path = self.paths.db_dir.join("malicious_domains.txt");
+        let fetched =
+            tokio::task::spawn_blocking(move || -> Option<(HashSet<Ipv4Addr>, HashSet<String>)> {
+                use std::io::Read;
+                let client = reqwest::blocking::Client::builder()
+                    .timeout(Duration::from_secs(6))
+                    .redirect(reqwest::redirect::Policy::limited(3))
+                    .user_agent(format!("s8guard-daemon/{}", env!("CARGO_PKG_VERSION")))
+                    .build()
+                    .ok()?;
 
-        if let Some(ips) = fetched {
-            let count = ips.len();
+                let fetch_text = |url: &str| -> Option<String> {
+                    let resp = client.get(url).send().ok()?;
+                    if !resp.status().is_success() {
+                        return None;
+                    }
+                    let mut body = Vec::new();
+                    resp.take(MAX_FEED_BYTES).read_to_end(&mut body).ok()?;
+                    Some(String::from_utf8_lossy(&body).into_owned())
+                };
+
+                let mut ips = HashSet::new();
+                if let Some(text) = fetch_text(FEODO_URL) {
+                    ips.extend(parse_ipv4_blocklist(&text));
+                }
+                if let Some(text) = fetch_text(THREATFOX_IP_URL) {
+                    ips.extend(parse_threatfox_ip_port_csv(&text));
+                }
+
+                let mut domains = HashSet::new();
+                if let Some(text) = fetch_text(URLHAUS_HOSTS_URL) {
+                    domains.extend(parse_urlhaus_hostfile(&text));
+                }
+                if let Some(text) = fetch_text(THREATFOX_DOMAINS_URL) {
+                    domains.extend(parse_threatfox_domains_csv(&text));
+                }
+
+                if ips.is_empty() && domains.is_empty() {
+                    return None;
+                }
+
+                if ips.len() > MAX_CACHED_IPS {
+                    ips = ips.into_iter().take(MAX_CACHED_IPS).collect();
+                }
+                if domains.len() > MAX_CACHED_DOMAINS {
+                    domains = domains.into_iter().take(MAX_CACHED_DOMAINS).collect();
+                }
+
+                if !ips.is_empty() {
+                    let mut ip_lines: Vec<String> = ips.iter().map(ToString::to_string).collect();
+                    ip_lines.sort_unstable();
+                    let _ = std::fs::write(&ip_cache_path, ip_lines.join("\n").as_bytes());
+                }
+                if !domains.is_empty() {
+                    let mut dom_lines: Vec<&str> = domains.iter().map(String::as_str).collect();
+                    dom_lines.sort_unstable();
+                    let _ = std::fs::write(&domain_cache_path, dom_lines.join("\n").as_bytes());
+                }
+                Some((ips, domains))
+            })
+            .await
+            .ok()
+            .flatten();
+
+        if let Some((ips, domains)) = fetched {
+            let ip_count = ips.len();
+            let domain_count = domains.len();
             if let Ok(mut guard) = self.c2_blocklist.write() {
-                guard.ips = ips;
+                if !ips.is_empty() {
+                    guard.ips = ips;
+                }
+                if !domains.is_empty() {
+                    guard.domains = domains;
+                }
                 guard.updated_at = Some(Utc::now());
             }
-            info!(c2_ips = count, "updated Feodo Tracker C2 IP blocklist");
+            info!(
+                c2_ips = ip_count,
+                malicious_domains = domain_count,
+                "updated abuse.ch Feodo + ThreatFox + URLhaus threat-intel cache"
+            );
         }
     }
 
     async fn execute_network_audit(self: &Arc<Self>) -> IpcResponse {
         self.refresh_c2_blocklist_if_stale().await;
 
-        let (c2_ips, updated_at) = self
+        let (c2_ips, domain_count, updated_at) = self
             .c2_blocklist
             .read()
-            .map(|g| (g.ips.clone(), g.updated_at))
-            .unwrap_or_else(|_| (HashSet::new(), None));
+            .map(|g| (g.ips.clone(), g.domains.len(), g.updated_at))
+            .unwrap_or_else(|_| (HashSet::new(), 0, None));
         let c2_intel_count = u32::try_from(c2_ips.len()).unwrap_or(u32::MAX);
+        let domain_intel_count = u32::try_from(domain_count).unwrap_or(u32::MAX);
         let started = Instant::now();
 
         #[cfg(windows)]
@@ -1771,6 +1874,7 @@ impl DaemonState {
                     total_connections,
                     flagged_count,
                     c2_intel_count,
+                    domain_intel_count,
                     c2_intel_updated_at: updated_at,
                     duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                     connections,
@@ -1791,6 +1895,7 @@ impl DaemonState {
                 total_connections: 0,
                 flagged_count: 0,
                 c2_intel_count,
+                domain_intel_count,
                 c2_intel_updated_at: updated_at,
                 duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 connections: Vec::new(),
@@ -1896,6 +2001,151 @@ impl DaemonState {
                 checked_at: Utc::now(),
                 checks: vec![s8_check],
             })
+        }
+    }
+
+    async fn execute_process_masquerading_audit(self: &Arc<Self>) -> IpcResponse {
+        let started = Instant::now();
+        #[cfg(windows)]
+        {
+            let res = tokio::task::spawn_blocking(move || {
+                let raw = s8guard_pal_win::audit_process_masquerading();
+                let findings: Vec<ProcessMasqueradeItem> = raw
+                    .findings
+                    .into_iter()
+                    .map(|f| ProcessMasqueradeItem {
+                        pid: f.pid,
+                        process_name: f.process_name,
+                        image_path: f.image_path,
+                        expected_location: f.expected_location,
+                        signer_status: f.signer_status,
+                        risk_level: f.risk_level,
+                        reason_zh: f.reason_zh,
+                        reason_en: f.reason_en,
+                    })
+                    .collect();
+                let flagged_count = u32::try_from(findings.len()).unwrap_or(u32::MAX);
+                ProcessAuditSummary {
+                    total_processes: raw.total_processes,
+                    verified_system_processes: raw.verified_system_processes,
+                    skipped_protected: raw.skipped_protected,
+                    flagged_count,
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    findings,
+                }
+            })
+            .await;
+
+            match res {
+                Ok(summary) => IpcResponse::ProcessAudit(summary),
+                Err(err) => IpcResponse::Error {
+                    message: format!("process masquerading audit failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            IpcResponse::ProcessAudit(ProcessAuditSummary {
+                total_processes: 0,
+                verified_system_processes: 0,
+                skipped_protected: 0,
+                flagged_count: 0,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    async fn execute_hosts_and_dns_audit(self: &Arc<Self>) -> IpcResponse {
+        self.refresh_c2_blocklist_if_stale().await;
+
+        let (c2_ips, malicious_domains) = self
+            .c2_blocklist
+            .read()
+            .map(|g| (g.ips.clone(), g.domains.clone()))
+            .unwrap_or_else(|_| (HashSet::new(), HashSet::new()));
+        let domain_intel_count = u32::try_from(malicious_domains.len()).unwrap_or(u32::MAX);
+        let started = Instant::now();
+
+        #[cfg(windows)]
+        {
+            let res = tokio::task::spawn_blocking(move || {
+                let raw = s8guard_pal_win::audit_windows_hosts_and_dns(&c2_ips, &malicious_domains);
+                let entries: Vec<HostsEntryItem> = raw
+                    .entries
+                    .into_iter()
+                    .map(|e| HostsEntryItem {
+                        line_number: e.line_number,
+                        ip: e.ip,
+                        hostname: e.hostname,
+                        risk_level: e.risk_level,
+                        reason_zh: e.reason_zh,
+                        reason_en: e.reason_en,
+                    })
+                    .collect();
+                HostsAuditSummary {
+                    hosts_path: raw.hosts_path,
+                    total_entries: raw.total_entries,
+                    flagged_count: raw.flagged_count,
+                    dns_servers: raw.dns_servers,
+                    suspicious_dns_servers: raw.suspicious_dns_servers,
+                    domain_intel_count,
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    entries,
+                }
+            })
+            .await;
+
+            match res {
+                Ok(summary) => IpcResponse::HostsAudit(summary),
+                Err(err) => IpcResponse::Error {
+                    message: format!("hosts & DNS audit failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            IpcResponse::HostsAudit(HostsAuditSummary {
+                hosts_path: PathBuf::from("/etc/hosts"),
+                total_entries: 0,
+                flagged_count: 0,
+                dns_servers: Vec::new(),
+                suspicious_dns_servers: Vec::new(),
+                domain_intel_count,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                entries: Vec::new(),
+            })
+        }
+    }
+
+    async fn execute_reset_hosts_file(self: &Arc<Self>) -> IpcResponse {
+        #[cfg(windows)]
+        {
+            let backup_dir = self.paths.data_dir.join("backups");
+            let tag = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+            let res = tokio::task::spawn_blocking(move || {
+                s8guard_pal_win::reset_windows_hosts_file(&backup_dir, &tag)
+            })
+            .await;
+
+            match res {
+                Ok(Ok(backup_path)) => {
+                    info!(backup = %backup_path.display(), "AUDIT: Windows hosts file backed up and reset");
+                    IpcResponse::HostsReset { backup_path }
+                }
+                Ok(Err(err)) => IpcResponse::Error {
+                    message: err.to_string(),
+                },
+                Err(err) => IpcResponse::Error {
+                    message: format!("hosts reset task failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            IpcResponse::Error {
+                message: "hosts reset is only supported on Windows".to_string(),
+            }
         }
     }
 
@@ -2350,7 +2600,8 @@ fn sync_local_exclusions_into_store(vault: &QuarantineVault, store: &SignatureHa
 }
 
 /// Pure wall-clock predicate deciding whether a scheduled quick scan should fire
-/// during the current local hour.
+/// during the current local hour or as an overdue catch-up when the host missed
+/// the configured window (e.g. powered off overnight).
 pub(crate) fn is_scheduled_scan_due(
     cfg: &AppConfig,
     now_local: DateTime<Local>,
@@ -2359,14 +2610,18 @@ pub(crate) fn is_scheduled_scan_due(
     if !cfg.scheduled_scan_enabled {
         return false;
     }
-    if now_local.hour() != u32::from(cfg.scheduled_scan_hour) {
-        return false;
-    }
+    let interval = i64::from(cfg.scheduled_scan_interval_days.max(1));
+    let in_hour = now_local.hour() == u32::from(cfg.scheduled_scan_hour);
     match last_run_local {
-        None => true,
+        None => in_hour,
         Some(prev) => {
             let elapsed_days = (now_local.date_naive() - prev.date_naive()).num_days();
-            elapsed_days >= i64::from(cfg.scheduled_scan_interval_days.max(1))
+            if in_hour && elapsed_days >= interval {
+                true
+            } else {
+                // Overdue catch-up: missed the scheduled day/hour (e.g. PC was off overnight).
+                elapsed_days > interval
+            }
         }
     }
 }
@@ -2409,20 +2664,134 @@ fn parse_ipv4_blocklist(text: &str) -> HashSet<Ipv4Addr> {
     set
 }
 
-/// Loads any previously cached C2 blocklist file from disk on daemon startup.
-fn load_cached_c2_blocklist(path: &std::path::Path) -> C2BlocklistCache {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return C2BlocklistCache::default();
-    };
-    if meta.len() > 512 * 1024 {
-        return C2BlocklistCache::default();
+/// Extracts public IPv4 indicators from abuse.ch ThreatFox `ip-port` CSV exports.
+fn parse_threatfox_ip_port_csv(text: &str) -> HashSet<Ipv4Addr> {
+    let mut set = HashSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some(col2) = trimmed.split(',').nth(2) else {
+            continue;
+        };
+        let ioc = col2.trim().trim_matches('"');
+        let host = ioc.split(':').next().unwrap_or("").trim();
+        if let Ok(ip) = host.parse::<Ipv4Addr>() {
+            if !ip.is_private() && !ip.is_loopback() && !ip.is_unspecified() {
+                set.insert(ip);
+            }
+        }
     }
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return C2BlocklistCache::default();
-    };
-    let ips = parse_ipv4_blocklist(&text);
-    let updated_at = meta.modified().ok().map(DateTime::<Utc>::from);
-    C2BlocklistCache { ips, updated_at }
+    set
+}
+
+/// Extracts malicious hostnames from abuse.ch URLhaus hostfile exports (`127.0.0.1 <domain>`).
+fn parse_urlhaus_hostfile(text: &str) -> HashSet<String> {
+    let mut set = HashSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(_ip) = parts.next() else {
+            continue;
+        };
+        if let Some(domain) = parts.next() {
+            let norm = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+            if is_valid_intel_domain(&norm) {
+                set.insert(norm);
+            }
+        }
+    }
+    set
+}
+
+/// Extracts malicious hostnames from abuse.ch ThreatFox `domains` CSV exports.
+fn parse_threatfox_domains_csv(text: &str) -> HashSet<String> {
+    let mut set = HashSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some(col2) = trimmed.split(',').nth(2) else {
+            continue;
+        };
+        let norm = col2
+            .trim()
+            .trim_matches('"')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        if is_valid_intel_domain(&norm) {
+            set.insert(norm);
+        }
+    }
+    set
+}
+
+fn parse_plain_domain_list(text: &str) -> HashSet<String> {
+    let mut set = HashSet::new();
+    for line in text.lines() {
+        let norm = line.trim().trim_end_matches('.').to_ascii_lowercase();
+        if is_valid_intel_domain(&norm) {
+            set.insert(norm);
+        }
+    }
+    set
+}
+
+fn is_valid_intel_domain(domain: &str) -> bool {
+    domain.len() >= 4
+        && domain.len() <= 253
+        && domain.contains('.')
+        && domain != "localhost"
+        && domain
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+
+fn load_persisted_timestamp(path: &std::path::Path) -> Option<DateTime<Utc>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    DateTime::parse_from_rfc3339(text.trim())
+        .ok()
+        .map(|dt| dt.with_timezone(&Utc))
+}
+
+/// Loads any previously cached C2 IP and malicious domain blocklists from disk on daemon startup.
+fn load_cached_c2_blocklist(
+    ip_path: &std::path::Path,
+    domain_path: &std::path::Path,
+) -> C2BlocklistCache {
+    let mut ips = HashSet::new();
+    let mut domains = HashSet::new();
+    let mut updated_at = None;
+
+    if let Ok(meta) = std::fs::metadata(ip_path) {
+        if meta.len() <= 4 * 1024 * 1024 {
+            if let Ok(text) = std::fs::read_to_string(ip_path) {
+                ips = parse_ipv4_blocklist(&text);
+                updated_at = meta.modified().ok().map(DateTime::<Utc>::from);
+            }
+        }
+    }
+    if let Ok(meta) = std::fs::metadata(domain_path) {
+        if meta.len() <= 8 * 1024 * 1024 {
+            if let Ok(text) = std::fs::read_to_string(domain_path) {
+                domains = parse_plain_domain_list(&text);
+                if updated_at.is_none() {
+                    updated_at = meta.modified().ok().map(DateTime::<Utc>::from);
+                }
+            }
+        }
+    }
+
+    C2BlocklistCache {
+        ips,
+        domains,
+        updated_at,
+    }
 }
 
 /// Parses a `SHA256SUMS.txt` manifest (`<64-hex>  <filename>`) and extracts the
@@ -2535,5 +2904,53 @@ mod scheduled_scan_tests {
             Some("a".repeat(64))
         );
         assert_eq!(parse_expected_sha256(&sums, "missing.exe"), None);
+    }
+
+    #[test]
+    fn scheduled_scan_catches_up_when_overdue_past_interval() {
+        let cfg = AppConfig {
+            scheduled_scan_enabled: true,
+            scheduled_scan_hour: 3,
+            scheduled_scan_interval_days: 7,
+            ..AppConfig::default()
+        };
+        let run1 = local_dt(2026, 5, 1, 3, 0);
+        // Day 8 at 14:00 (wrong hour, exactly interval = 7) waits until overdue > 7
+        assert!(!is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 8, 14, 0),
+            Some(run1)
+        ));
+        // Day 9 at 14:00 (elapsed_days = 8 > 7): PC missed day 8 03:00 -> fires catch-up!
+        assert!(is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 9, 14, 0),
+            Some(run1)
+        ));
+    }
+
+    #[test]
+    fn parses_threatfox_and_urlhaus_feeds_safely() {
+        let tf_ip = "\
+# header
+\"2026-12-01 00:00:00\",\"123\",\"198.51.100.42:443\",\"ip:port\",\"botnet_cc\",\"LummaStealer\"
+\"2026-12-01 00:00:01\",\"124\",\"127.0.0.1:8080\",\"ip:port\",\"botnet_cc\",\"Local\"
+";
+        let ips = parse_threatfox_ip_port_csv(tf_ip);
+        assert!(ips.contains(&Ipv4Addr::new(198, 51, 100, 42)));
+        assert!(!ips.contains(&Ipv4Addr::new(127, 0, 0, 1)));
+
+        let urlhaus = "\
+# URLhaus hostfile
+127.0.0.1 bad-dropper.example.org
+127.0.0.1 localhost
+";
+        let uh_domains = parse_urlhaus_hostfile(urlhaus);
+        assert!(uh_domains.contains("bad-dropper.example.org"));
+        assert!(!uh_domains.contains("localhost"));
+
+        let tf_dom = "\"2026-12-01\",\"555\",\"c2.stealer.invalid\",\"domain\",\"botnet_cc\"\n";
+        let tf_domains = parse_threatfox_domains_csv(tf_dom);
+        assert!(tf_domains.contains("c2.stealer.invalid"));
     }
 }

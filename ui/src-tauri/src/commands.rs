@@ -8,9 +8,9 @@
 use std::sync::{Arc, Mutex};
 
 use s8guard_types::{
-    AppConfig, DaemonStatus, FrozenProcessInfo, IpcRequest, IpcResponse, MemoryScanSummary,
-    NetworkAuditSummary, QuarantineEntry, ScanSummary, ScanType, SecurityPostureReport,
-    StartupAuditItem,
+    AppConfig, DaemonStatus, FrozenProcessInfo, HostsAuditSummary, IpcRequest, IpcResponse,
+    MemoryScanSummary, NetworkAuditSummary, ProcessAuditSummary, QuarantineEntry, ScanSummary,
+    ScanType, SecurityPostureReport, StartupAuditItem,
 };
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -487,6 +487,56 @@ pub async fn audit_security_posture(
     {
         IpcResponse::SecurityPosture(report) => Ok(report),
         other => Err(unexpected("SecurityPosture", &other)),
+    }
+}
+
+/// Hunts for Windows system process path/signature masquerading and typo-squatting (`v1.9.0`).
+#[tauri::command]
+pub async fn audit_process_masquerading(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<ProcessAuditSummary> {
+    match bridge
+        .isolated_request(
+            &app,
+            IpcRequest::AuditProcessMasquerading,
+            std::time::Duration::from_secs(30),
+        )
+        .await?
+    {
+        IpcResponse::ProcessAudit(summary) => Ok(summary),
+        other => Err(unexpected("ProcessAudit", &other)),
+    }
+}
+
+/// Audits the Windows `hosts` file and interface DNS servers for hijacking and IOC matches (`v1.9.0`).
+#[tauri::command]
+pub async fn audit_hosts_and_dns(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<HostsAuditSummary> {
+    match bridge
+        .isolated_request(
+            &app,
+            IpcRequest::AuditHostsAndDns,
+            std::time::Duration::from_secs(20),
+        )
+        .await?
+    {
+        IpcResponse::HostsAudit(summary) => Ok(summary),
+        other => Err(unexpected("HostsAudit", &other)),
+    }
+}
+
+/// Backs up the current Windows `hosts` file and restores the clean Microsoft default (`v1.9.0`).
+#[tauri::command]
+pub async fn reset_hosts_file(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<String> {
+    match bridge.request(&app, IpcRequest::ResetHostsFile).await? {
+        IpcResponse::HostsReset { backup_path } => Ok(backup_path.display().to_string()),
+        other => Err(unexpected("HostsReset", &other)),
     }
 }
 

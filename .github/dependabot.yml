@@ -25,6 +25,19 @@ updates:
     groups:
       cargo-patch:
         update-types: ["patch"]
+  - package-ecosystem: cargo
+    directory: /ui/src-tauri
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+    groups:
+      tauri-cargo-patch:
+        update-types: ["patch"]
   - package-ecosystem: npm
     directory: /ui
     schedule:

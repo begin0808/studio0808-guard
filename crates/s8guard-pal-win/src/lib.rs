@@ -58,6 +58,8 @@ pub mod drives;
 #[cfg(windows)]
 mod fs_guard;
 #[cfg(windows)]
+pub mod hosts_audit;
+#[cfg(windows)]
 pub mod known_folders;
 #[cfg(windows)]
 pub mod mem_scan;
@@ -69,6 +71,8 @@ mod platform;
 pub mod posture;
 #[cfg(windows)]
 pub mod power;
+#[cfg(windows)]
+pub mod proc_audit;
 #[cfg(windows)]
 mod process;
 #[cfg(windows)]
@@ -96,6 +100,12 @@ pub use dir_watch::{DirChange, DirChangeKind, DirectoryWatcher, WatchBatch, Watc
 #[cfg(windows)]
 pub use drives::list_removable_drives;
 #[cfg(windows)]
+pub use hosts_audit::{
+    audit_windows_hosts_and_dns, default_hosts_path, enumerate_windows_dns_servers,
+    parse_and_assess_hosts, reset_windows_hosts_file, RawHostsAuditSummary, RawHostsEntry,
+    DEFAULT_WINDOWS_HOSTS_CONTENT, MAX_HOSTS_ENTRIES,
+};
+#[cfg(windows)]
 pub use known_folders::{known_folder_path, KnownFolder};
 #[cfg(windows)]
 pub use mem_scan::{scan_live_process_memory, MemoryRegionChunk, MemoryWalkStats};
@@ -110,6 +120,11 @@ pub use platform::{is_locked_error, WindowsPlatform};
 pub use posture::{evaluate_windows_posture_checks, posture_grade};
 #[cfg(windows)]
 pub use power::{query_host_environment, HostEnvironmentState};
+#[cfg(windows)]
+pub use proc_audit::{
+    audit_process_masquerading, detect_typosquat_target, RawProcessAuditSummary,
+    RawProcessMasqueradeItem, MAX_PROCESS_AUDIT_FINDINGS,
+};
 #[cfg(windows)]
 pub use process::{
     is_protected_process_name, is_self_product_image, query_process_identity, ProcessIdentity,

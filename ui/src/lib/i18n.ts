@@ -382,11 +382,11 @@ const zh = {
   // Active Network C2 Audit & Windows Security Posture Score (v1.8.0)
   netAuditTitle: "背景網路外連與 C2 木馬監控",
   netAuditDesc:
-    "以純 Win32 API 即時盤點所有程序的對外 TCP 連線，並比對免費 abuse.ch Feodo Tracker 惡意 C2 IP 情資與 LOLBin／後門埠異常外連。",
+    "以純 Win32 API 即時盤點所有程序的對外 TCP 連線，並比對免費 abuse.ch Feodo Tracker + ThreatFox + URLhaus 惡意 C2 情資與 LOLBin／後門埠異常外連。",
   netAuditRun: "立即盤點外連與 C2",
   netAuditRunning: "盤點連線與情資中…",
   netAuditEmpty: "點擊右側按鈕即可免驅動檢查目前所有背景程式的外連狀態。",
-  netAuditStats: "共 {total} 條外部連線（風險警示：{flagged} 筆）· 已載入 {intel} 筆 C2 情資 · {ms} ms",
+  netAuditStats: "共 {total} 條外部連線（風險警示：{flagged} 筆）· 情資：{intel} IP / {domains} 惡意網域 · {ms} ms",
   netAuditClean: "目前沒有發現異常外連或命中 C2 黑名單的活動連線。",
   netAuditNoActive: "目前無進行中的外部 TCP 連線。",
   netRiskMalicious: "C2 惡意連線",
@@ -403,6 +403,36 @@ const zh = {
   posturePass: "通過",
   postureWarn: "待強化",
   postureFail: "高風險",
+
+  // Process Masquerading Hunter, Hosts & DNS Hijack Audit, Durable Schedule Status (v1.9.0)
+  procAuditTitle: "假冒系統程序獵捕（Masquerading Detection）",
+  procAuditDesc:
+    "檢查 svchost、lsass、csrss、explorer 等關鍵 Windows 核心程序是否自非系統目錄執行、缺少微軟官方數位簽章，或以 1 字元錯字（如 scvhost.exe）偽裝潛伏。",
+  procAuditRun: "掃描假冒系統程序",
+  procAuditRunning: "比對系統程序與數位簽章中…",
+  procAuditEmpty: "點擊右側按鈕即可檢驗所有執行中程序之路徑與微軟 Authenticode 簽章。",
+  procAuditStats: "共檢查 {total} 支程序 · 已驗簽系統核心 {verified} 支 · 受保護系統程序略過 {skipped} 支 · 異常 {flagged} 筆 · {ms} ms",
+  procAuditClean: "所有可檢驗之系統核心程序路徑與微軟數位簽章均正常，未發現假冒或錯字偽裝程序。",
+  procAuditFoundToast: "假冒系統程序獵捕發現 {n} 項高風險異常，請立即檢視！",
+  procRiskMalicious: "高危偽裝",
+  procRiskSuspicious: "疑似仿冒",
+  hostsAuditTitle: "Hosts 檔釣魚竄改與 DNS 異常稽核",
+  hostsAuditDesc:
+    "檢驗 Windows hosts 檔是否遭到木馬綁架（阻斷防毒更新或將銀行／帳號網域導向惡意 IP），並比對本機 DNS 伺服器與 ThreatFox／URLhaus 免費情資。",
+  hostsAuditRun: "稽核 Hosts 與 DNS",
+  hostsAuditRunning: "分析 Hosts 與 DNS 設定中…",
+  hostsAuditEmpty: "點擊右側按鈕即可盤點系統 hosts 規則與本機網路介面 DNS 伺服器。",
+  hostsAuditStats: "共 {total} 筆規則（異常：{flagged} 筆）· DNS 伺服器 {dns} 組 · 惡意網域情資 {domains} 筆 · {ms} ms",
+  hostsAuditClean: "Windows hosts 檔與本機 DNS 伺服器皆無異常劫持或惡意情資命中。",
+  hostsAuditNoEntries: "系統 hosts 檔目前沒有啟用的手動對應規則（乾淨預設狀態）。",
+  hostsAuditDnsLabel: "目前介面 DNS 伺服器",
+  hostsAuditDnsAlert: "警告：偵測到 DNS 伺服器命中已知惡意 C2 黑名單！",
+  hostsAuditFoundToast: "Hosts／DNS 稽核發現 {n} 項風險項目，建議檢視或還原預設值！",
+  hostsResetBtn: "備份並還原乾淨預設 Hosts",
+  hostsResetRunning: "備份還原中…",
+  hostsResetToast: "已將原 hosts 備份至 {path} 並還原為乾淨預設值",
+  scheduleLastRun: "上次排程自動掃描：{time}（若關機錯過排程時段，開機後將自動補跑）",
+  scheduleNeverRun: "尚無排程自動掃描紀錄（啟用後會跨重開機持久化追蹤，錯過時段將自動補跑）",
 };
 
 export type Dict = typeof zh;
@@ -776,11 +806,11 @@ const en: Dict = {
   // Active Network C2 Audit & Windows Security Posture Score (v1.8.0)
   netAuditTitle: "Active Outbound Connections & C2 Monitor",
   netAuditDesc:
-    "Inspects live per-process outbound TCP connections via read-only Win32 APIs against abuse.ch Feodo Tracker C2 threat intel and LOLBin/backdoor-port heuristics.",
+    "Inspects live per-process outbound TCP connections via read-only Win32 APIs against abuse.ch Feodo Tracker + ThreatFox + URLhaus threat intel and LOLBin/backdoor-port heuristics.",
   netAuditRun: "Audit outbound traffic",
   netAuditRunning: "Inspecting connections…",
   netAuditEmpty: "Click to inspect active outbound process connections without firewall drivers.",
-  netAuditStats: "{total} external connection(s) ({flagged} flagged) · {intel} C2 intel IPs · {ms} ms",
+  netAuditStats: "{total} external connection(s) ({flagged} flagged) · Intel: {intel} IPs / {domains} domains · {ms} ms",
   netAuditClean: "No malicious C2 or suspicious LOLBin outbound connections detected.",
   netAuditNoActive: "No active external TCP connections at this moment.",
   netRiskMalicious: "C2 Malicious",
@@ -797,6 +827,36 @@ const en: Dict = {
   posturePass: "Pass",
   postureWarn: "Warn",
   postureFail: "High Risk",
+
+  // Process Masquerading Hunter, Hosts & DNS Hijack Audit, Durable Schedule Status (v1.9.0)
+  procAuditTitle: "Fake System Process Hunter (Masquerading)",
+  procAuditDesc:
+    "Verifies critical Windows processes (svchost, lsass, csrss, explorer, etc.) for unexpected paths, forged/missing Microsoft OS signatures, and 1-char typo-squatting lookalikes.",
+  procAuditRun: "Hunt fake processes",
+  procAuditRunning: "Verifying processes & signatures…",
+  procAuditEmpty: "Click to verify running system binary paths and offline Microsoft Authenticode signatures.",
+  procAuditStats: "Checked {total} processes · Verified {verified} OS binaries · Skipped {skipped} PPL · Flagged {flagged} · {ms} ms",
+  procAuditClean: "All inspectable Windows core processes match expected directories and Microsoft OS signatures.",
+  procAuditFoundToast: "Process masquerading audit found {n} high-risk anomalies!",
+  procRiskMalicious: "Masquerade",
+  procRiskSuspicious: "Lookalike",
+  hostsAuditTitle: "Hosts File Hijack & DNS Anomaly Audit",
+  hostsAuditDesc:
+    "Audits Windows hosts mappings for AV/Windows Update blinding and banking pharming redirects, cross-checking interface DNS servers against ThreatFox & URLhaus intel.",
+  hostsAuditRun: "Audit Hosts & DNS",
+  hostsAuditRunning: "Inspecting hosts & DNS…",
+  hostsAuditEmpty: "Click to inspect Windows hosts entries and configured network interface DNS servers.",
+  hostsAuditStats: "{total} hosts entries ({flagged} flagged) · {dns} DNS server(s) · {domains} domain IOCs · {ms} ms",
+  hostsAuditClean: "Windows hosts file and configured DNS servers show no hijacking or threat-intel hits.",
+  hostsAuditNoEntries: "Windows hosts file contains no active custom overrides (clean default).",
+  hostsAuditDnsLabel: "Configured Interface DNS Servers",
+  hostsAuditDnsAlert: "Warning: A configured DNS server IP matched a known C2 blocklist!",
+  hostsAuditFoundToast: "Hosts/DNS audit flagged {n} risky entries — review or reset to default.",
+  hostsResetBtn: "Backup & Reset Default Hosts",
+  hostsResetRunning: "Backing up & resetting…",
+  hostsResetToast: "Backed up previous hosts file to {path} and restored clean Windows defaults",
+  scheduleLastRun: "Last scheduled scan: {time} (persisted across reboots with automatic overdue catch-up)",
+  scheduleNeverRun: "No scheduled scan completed yet (persists across reboots with automatic overdue catch-up)",
 };
 
 export const DICTS = { "zh-TW": zh, en } as const;
