@@ -10,11 +10,14 @@ import type {
   AppUpdateOutcome,
   ConnectionState,
   DaemonStatus,
+  FrozenDispositionOutcome,
+  FrozenProcessInfo,
   IpcEvent,
   LaunchInfo,
   LaunchOutcome,
   QuarantineEntry,
   ScanType,
+  StartupAuditItem,
   UiError,
   UpdateOutcome,
 } from "./types";
@@ -61,6 +64,12 @@ export const api = {
   applyOfflineUpdate: (bundleDir: string) =>
     call<UpdateOutcome>("apply_offline_update", { bundleDir }),
   checkAppUpdate: () => call<AppUpdateOutcome>("check_app_update"),
+  listFrozenProcesses: () => call<FrozenProcessInfo[]>("list_frozen_processes"),
+  resumeFrozenProcess: (pid: number) =>
+    call<FrozenDispositionOutcome>("resume_frozen_process", { pid }),
+  terminateFrozenProcess: (pid: number, quarantineImage = true) =>
+    call<FrozenDispositionOutcome>("terminate_frozen_process", { pid, quarantineImage }),
+  auditStartupItems: () => call<StartupAuditItem[]>("audit_startup_items"),
   openReleaseUrl: (url: string) => call<void>("open_release_url", { url }),
   takePendingScan: () => call<string | null>("take_pending_scan"),
   daemonLaunchInfo: () => call<LaunchInfo>("daemon_launch_info"),

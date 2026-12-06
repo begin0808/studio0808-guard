@@ -22,11 +22,13 @@ import type {
   AppUpdateOutcome,
   DaemonStatus,
   FileScanReport,
+  FrozenProcessInfo,
   IpcEvent,
   LaunchInfo,
   QuarantineEntry,
   ScanSummary,
   ScanType,
+  StartupAuditItem,
   UiError,
 } from "../lib/types";
 import { KEYS, isArray, isNumber, loadJson, loadString, save } from "./storage";
@@ -97,6 +99,9 @@ interface GuardState {
   importing: boolean;
   appUpdate: AppUpdateOutcome | null;
   checkingAppUpdate: boolean;
+  frozenProcesses: FrozenProcessInfo[];
+  startupItems: StartupAuditItem[] | null;
+  auditingStartup: boolean;
   launching: boolean;
   launchInfo: LaunchInfo | null;
   toasts: Toast[];
@@ -126,6 +131,11 @@ interface GuardActions {
   checkUpdates: () => Promise<void>;
   importOfflineBundle: () => Promise<void>;
   checkAppUpdate: (silent?: boolean) => Promise<void>;
+  refreshFrozenProcesses: () => Promise<void>;
+  resumeFrozenProcess: (pid: number) => Promise<boolean>;
+  terminateFrozenProcess: (pid: number, quarantineImage?: boolean) => Promise<boolean>;
+  runStartupAudit: () => Promise<void>;
+  quarantineDirectFile: (path: string, threat: string) => Promise<boolean>;
   openReleaseUrl: (url: string) => Promise<void>;
   launchDaemon: () => Promise<void>;
   toast: (tone: ToastTone, text: string) => void;
@@ -197,6 +207,9 @@ export function GuardProvider({ children }: { children: ReactNode }) {
   const [importing, setImporting] = useState(false);
   const [appUpdate, setAppUpdate] = useState<AppUpdateOutcome | null>(null);
   const [checkingAppUpdate, setCheckingAppUpdate] = useState(false);
+  const [frozenProcesses, setFrozenProcesses] = useState<FrozenProcessInfo[]>([]);
+  const [startupItems, setStartupItems] = useState<StartupAuditItem[] | null>(null);
+  const [auditingStartup, setAuditingStartup] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchInfo, setLaunchInfo] = useState<LaunchInfo | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -311,10 +324,18 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     }
   }, [markAutoQuarantined]);
 
+  const refreshFrozenProcesses = useCallback(async () => {
+    try {
+      setFrozenProcesses(await api.listFrozenProcesses());
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const refreshAll = useCallback(async () => {
     await refreshStatus();
-    await Promise.all([refreshConfig(), refreshQuarantine()]);
-  }, [refreshStatus, refreshConfig, refreshQuarantine]);
+    await Promise.all([refreshConfig(), refreshQuarantine(), refreshFrozenProcesses()]);
+  }, [refreshStatus, refreshConfig, refreshQuarantine, refreshFrozenProcesses]);
 
   // ---- daemon push events ----------------------------------------------------
   const handleEvent = useCallback(
@@ -416,9 +437,10 @@ export function GuardProvider({ children }: { children: ReactNode }) {
                 : "warn",
           localized.text,
         );
+        void refreshFrozenProcesses();
       }
     },
-    [pushEvent, pushUpdateLog, refreshQuarantine, refreshStatus, toast],
+    [pushEvent, pushUpdateLog, refreshFrozenProcesses, refreshQuarantine, refreshStatus, toast],
   );
 
   // Subscribe once to bridge events.
@@ -808,6 +830,70 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     [checkingAppUpdate, toast, toastError],
   );
 
+  const resumeFrozenProcess = useCallback(
+    async (pid: number) => {
+      try {
+        await api.resumeFrozenProcess(pid);
+        setFrozenProcesses((list) => list.filter((p) => p.pid !== pid));
+        toast("info", tNow("frozenResumedToast", { pid }));
+        return true;
+      } catch (err) {
+        toastError(err);
+        return false;
+      }
+    },
+    [toast, toastError],
+  );
+
+  const terminateFrozenProcess = useCallback(
+    async (pid: number, quarantineImage = true) => {
+      try {
+        const res = await api.terminateFrozenProcess(pid, quarantineImage);
+        setFrozenProcesses((list) => list.filter((p) => p.pid !== pid));
+        toast(
+          "success",
+          res.quarantined
+            ? tNow("frozenTerminatedQuarantinedToast", { pid })
+            : tNow("frozenTerminatedToast", { pid }),
+        );
+        if (res.quarantined) void refreshQuarantine();
+        return true;
+      } catch (err) {
+        toastError(err);
+        return false;
+      }
+    },
+    [toast, toastError, refreshQuarantine],
+  );
+
+  const runStartupAudit = useCallback(async () => {
+    if (auditingStartup) return;
+    setAuditingStartup(true);
+    try {
+      const items = await api.auditStartupItems();
+      setStartupItems(items);
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setAuditingStartup(false);
+    }
+  }, [auditingStartup, toastError]);
+
+  const quarantineDirectFile = useCallback(
+    async (path: string, threat: string) => {
+      try {
+        const entry = await api.quarantineFile(path, threat);
+        setQuarantine((q) => [entry, ...q.filter((e) => e.id !== entry.id)]);
+        toast("success", tNow("quarantinedToast", { name: threat }));
+        return true;
+      } catch (err) {
+        toastError(err);
+        return false;
+      }
+    },
+    [toast, toastError],
+  );
+
   const openReleaseUrl = useCallback(
     async (url: string) => {
       try {
@@ -911,6 +997,9 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     importing,
     appUpdate,
     checkingAppUpdate,
+    frozenProcesses,
+    startupItems,
+    auditingStartup,
     launching,
     launchInfo,
     toasts,
@@ -940,6 +1029,11 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     checkUpdates,
     importOfflineBundle,
     checkAppUpdate,
+    refreshFrozenProcesses,
+    resumeFrozenProcess,
+    terminateFrozenProcess,
+    runStartupAudit,
+    quarantineDirectFile,
     openReleaseUrl,
     launchDaemon,
     toast,

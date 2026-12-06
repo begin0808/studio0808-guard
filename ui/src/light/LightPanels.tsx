@@ -21,6 +21,7 @@ import {
   Gauge,
   Info,
   KeyRound,
+  ListChecks,
   Loader2,
   LockKeyhole,
   RotateCcw,
@@ -43,6 +44,7 @@ import {
   localizeDaemonMessage,
   safeDisplay,
   threatName,
+  verdictClass,
 } from "../lib/format";
 import { CONFIG_LIMITS, type AppConfig, type QuarantineEntry } from "../lib/types";
 import { useGuard } from "../state/GuardContext";
@@ -755,6 +757,7 @@ export function UpdatePanel() {
         </button>
       </div>
       {offline && <div className="text-sm text-amber-600">{t("onlineDisabledOffline")}</div>}
+      <p className="text-xs text-slate-500">{t("sigAutoUpdateHint")}</p>
       <p className="text-xs text-slate-400">{t("importDesc")}</p>
 
       {/* Application self-update check (offline-safe via daemon IPC) */}
@@ -831,9 +834,30 @@ export function UpdatePanel() {
 
 export function ReportsPanel() {
   const g = useGuard();
-  const { t, lang, status, config, connected, quarantine, pendingThreats, jobs, history, threats, eventLog, scanTypeLabel } = g;
+  const {
+    t,
+    lang,
+    status,
+    config,
+    connected,
+    quarantine,
+    pendingThreats,
+    jobs,
+    history,
+    threats,
+    eventLog,
+    startupItems,
+    auditingStartup,
+    runStartupAudit,
+    quarantineDirectFile,
+    scanTypeLabel,
+  } = g;
   const visibleThreats = threats.slice(0, 50);
   const offline = status?.offline_mode ?? config?.offline_mode ?? false;
+  const flaggedStartupCount = (startupItems ?? []).filter((item) => {
+    const cls = item.scan_verdict ? verdictClass(item.scan_verdict) : null;
+    return cls === "malicious" || cls === "suspicious" || !!item.suspicious_reason;
+  }).length;
 
   const eventKindLabel = (kind: string): string => {
     switch (kind) {
@@ -979,6 +1003,108 @@ export function ReportsPanel() {
                 )}
               </li>
             ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section title={t("startupAuditTitle")} icon={<ListChecks size={16} className="text-guard-green" />}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-[220px] flex-1">
+            <p className="text-xs leading-relaxed text-slate-500">{t("startupAuditDesc")}</p>
+            {startupItems && (
+              <div className="mt-1 text-xs font-semibold text-slate-700">
+                {t("startupAuditCount", { n: startupItems.length, risk: flaggedStartupCount })}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={!connected || auditingStartup}
+            onClick={() => void runStartupAudit()}
+            className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-50"
+          >
+            {auditingStartup ? <Loader2 size={14} className="animate-spin" /> : <ListChecks size={14} />}
+            {auditingStartup ? t("startupAuditRunning") : t("startupAuditRun")}
+          </button>
+        </div>
+
+        {startupItems === null ? (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 py-5 text-center text-xs text-slate-400">
+            {t("startupAuditEmpty")}
+          </div>
+        ) : (
+          <ul className="mt-3 max-h-72 space-y-2 overflow-auto">
+            {startupItems.map((item, idx) => {
+              const cls = item.scan_verdict ? verdictClass(item.scan_verdict) : null;
+              const isDanger = cls === "malicious";
+              const isWarn = cls === "suspicious" || !!item.suspicious_reason;
+              return (
+                <li
+                  key={`${item.source}-${item.name}-${idx}`}
+                  className={[
+                    "rounded-xl border bg-white p-3 text-xs shadow-sm",
+                    isDanger
+                      ? "border-rose-300 bg-rose-50/50"
+                      : isWarn
+                        ? "border-amber-300 bg-amber-50/40"
+                        : "border-slate-200/70",
+                  ].join(" ")}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                        {item.source}
+                      </span>
+                      <SafeText text={item.name} className="font-semibold text-slate-800" />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={[
+                          "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                          isDanger
+                            ? "bg-rose-100 text-rose-700"
+                            : isWarn
+                              ? "bg-amber-100 text-amber-800"
+                              : item.scan_verdict
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-slate-100 text-slate-500",
+                        ].join(" ")}
+                      >
+                        {isDanger
+                          ? t("startupDanger")
+                          : isWarn
+                            ? t("startupWarn")
+                            : item.scan_verdict
+                              ? t("startupSafe")
+                              : t("startupUnscanned")}
+                      </span>
+                      {(isDanger || isWarn) && item.resolved_path && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void quarantineDirectFile(
+                              item.resolved_path!,
+                              item.scan_verdict ? threatName(item.scan_verdict) : "Startup.SuspiciousPersistence",
+                            )
+                          }
+                          className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                        >
+                          {t("quarantine")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <SafeText
+                    text={item.command}
+                    title
+                    className="selectable mt-1 block truncate font-mono text-[11px] text-slate-500"
+                  />
+                  {item.suspicious_reason && (
+                    <div className="mt-1 font-medium text-amber-700">{item.suspicious_reason}</div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Section>

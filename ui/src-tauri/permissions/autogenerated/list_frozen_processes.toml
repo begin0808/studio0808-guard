@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-frozen-processes"
+description = "Enables the list_frozen_processes command without any pre-configured scope."
+commands.allow = ["list_frozen_processes"]
+
+[[permission]]
+identifier = "deny-list-frozen-processes"
+description = "Denies the list_frozen_processes command without any pre-configured scope."
+commands.deny = ["list_frozen_processes"]

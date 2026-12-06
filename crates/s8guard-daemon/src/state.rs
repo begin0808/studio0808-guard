@@ -13,14 +13,14 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, Timelike, Utc};
 use s8guard_cloud::{CloudClientOptions, CloudReputationClient};
 use s8guard_core::{
-    decode_hex, CloudReputationProvider, DirectoryScanOptions, EngineSnapshot, QuarantineConfig,
-    QuarantineVault, RestoreOptions, ScanEngine, SignatureHashStore, YaraEngine, YaraRuleSource,
-    BUILTIN_YARA_RULES,
+    decode_hex, CleanFileCache, CloudReputationProvider, DirectoryScanOptions, EngineSnapshot,
+    QuarantineConfig, QuarantineVault, RestoreOptions, ScanEngine, SignatureHashStore, YaraEngine,
+    YaraRuleSource, BUILTIN_YARA_RULES,
 };
 use s8guard_pal::PlatformSecurity;
 use s8guard_types::{
-    AppConfig, DaemonStatus, IpcEvent, IpcRequest, IpcResponse, S8Error, ScanSummary, ScanType,
-    ScanVerdict, ThreatSeverity, MAX_EXCLUDED_PATHS,
+    AppConfig, DaemonStatus, FrozenProcessInfo, IpcEvent, IpcRequest, IpcResponse, S8Error,
+    ScanSummary, ScanType, ScanVerdict, StartupAuditItem, ThreatSeverity, MAX_EXCLUDED_PATHS,
 };
 use s8guard_updater::{SignatureUpdater, UpdateOptions, VerifyingKey};
 use tokio::sync::{broadcast, Mutex as AsyncMutex};
@@ -36,6 +36,11 @@ use crate::shields::{FrozenProcess, ShieldManager, ShieldOptions, TerminationOut
 
 /// Default background automatic signature update interval (6 hours per `FC-07`).
 pub const DEFAULT_UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+
+/// Default delay after daemon startup before running the initial automatic
+/// signature update check so newly installed or short-session machines stay
+/// up to date without waiting 6 hours (strictly skipped in `offline_mode`).
+pub const DEFAULT_STARTUP_UPDATE_DELAY: Duration = Duration::from_secs(20);
 
 /// Default maximum wait time when draining in-flight scans on graceful shutdown.
 pub const DEFAULT_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -66,6 +71,9 @@ pub struct DaemonOptions {
     pub ipc_endpoint: String,
     /// Background automatic signature update check period (default 6 hours).
     pub update_check_interval: Duration,
+    /// Optional delay before running an automatic signature check shortly after startup
+    /// (defaults to `Some(20s)`; set to `None` to disable startup auto-check).
+    pub startup_update_delay: Option<Duration>,
     /// Graceful shutdown deadline for cancelling and draining active scan jobs.
     pub shutdown_drain_timeout: Duration,
     /// Optional initial [`AppConfig`] override (if `None`, loaded from `config.json`).
@@ -95,6 +103,7 @@ impl DaemonOptions {
             data_dir: data_dir.into(),
             ipc_endpoint: DEFAULT_IPC_ENDPOINT.to_string(),
             update_check_interval: DEFAULT_UPDATE_CHECK_INTERVAL,
+            startup_update_delay: Some(DEFAULT_STARTUP_UPDATE_DELAY),
             shutdown_drain_timeout: DEFAULT_SHUTDOWN_DRAIN_TIMEOUT,
             initial_config: None,
             pal: None,
@@ -161,6 +170,7 @@ pub struct DaemonState {
     scan_worker_threads: Option<usize>,
     shields: Arc<ShieldManager>,
     cloud: Arc<CloudReputationClient>,
+    clean_cache: Option<Arc<CleanFileCache>>,
 }
 
 impl DaemonState {
@@ -247,8 +257,29 @@ impl DaemonState {
             "initialized cloud reputation client"
         );
 
-        let snapshot = EngineSnapshot::new(hash_store, yara_engine, config.clone())?
+        let clean_cache_path = paths.db_dir.join("clean_cache.sqlite");
+        let clean_cache = match CleanFileCache::open(&clean_cache_path) {
+            Ok(cache) => {
+                info!(
+                    cached_files = cache.entry_count(),
+                    "opened incremental clean-file scan cache"
+                );
+                Some(Arc::new(cache))
+            }
+            Err(err) => {
+                warn!(
+                    error = %err,
+                    "incremental clean-file cache unavailable; continuing without cache"
+                );
+                None
+            }
+        };
+
+        let mut snapshot = EngineSnapshot::new(hash_store, yara_engine, config.clone())?
             .with_cloud_provider(Arc::clone(&cloud) as Arc<dyn CloudReputationProvider>);
+        if let Some(ref cache) = clean_cache {
+            snapshot = snapshot.with_clean_cache(Arc::clone(cache), db_version);
+        }
         let scan_engine = Arc::new(ScanEngine::new(Arc::clone(&pal), snapshot)?);
 
         let (event_tx, _) = broadcast::channel(EVENT_BROADCAST_CAPACITY);
@@ -280,6 +311,7 @@ impl DaemonState {
             scan_worker_threads: options.scan_worker_threads,
             shields,
             cloud,
+            clean_cache,
         }))
     }
 
@@ -620,6 +652,75 @@ impl DaemonState {
                 }
             }
 
+            IpcRequest::ListFrozenProcesses => {
+                let processes = self
+                    .frozen_processes()
+                    .into_iter()
+                    .map(|p| FrozenProcessInfo {
+                        pid: p.pid,
+                        image_name: p.image_name,
+                        image_path: p.image_path,
+                        canary_path: p.canary_path,
+                        frozen_at: p.frozen_at,
+                    })
+                    .collect();
+                DispatchOutcome {
+                    response: IpcResponse::FrozenProcesses { processes },
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ResumeFrozenProcess { pid } => {
+                warn!(
+                    target_pid = pid,
+                    client_pid = ?peer.pid,
+                    "AUDIT: ResumeFrozenProcess requested"
+                );
+                match self.resume_frozen_process(pid).await {
+                    Ok(_) => DispatchOutcome {
+                        response: IpcResponse::FrozenProcessResolved {
+                            pid,
+                            action: "resumed".to_string(),
+                            quarantined: false,
+                        },
+                        deferred_scan: None,
+                    },
+                    Err(err) => err_outcome(err),
+                }
+            }
+
+            IpcRequest::TerminateFrozenProcess {
+                pid,
+                quarantine_image,
+            } => {
+                warn!(
+                    target_pid = pid,
+                    quarantine_image,
+                    client_pid = ?peer.pid,
+                    "AUDIT: TerminateFrozenProcess requested"
+                );
+                match self.terminate_frozen_process(pid, quarantine_image).await {
+                    Ok(outcome) => DispatchOutcome {
+                        response: IpcResponse::FrozenProcessResolved {
+                            pid,
+                            action: "terminated".to_string(),
+                            quarantined: outcome.quarantined.is_some(),
+                        },
+                        deferred_scan: None,
+                    },
+                    Err(err) => err_outcome(err),
+                }
+            }
+
+            IpcRequest::AuditStartupItems => {
+                info!(client_pid = ?peer.pid, "startup persistence audit requested");
+                let resp = self.execute_startup_audit().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
             IpcRequest::GetConfig => match self.current_config() {
                 // FC-11: BYOK API keys never leave the daemon; clients see a placeholder.
                 Ok(cfg) => DispatchOutcome {
@@ -821,6 +922,14 @@ impl DaemonState {
             Ok(Ok(res)) => {
                 self.ensure_cloud_provider_attached();
                 self.db_version.store(res.new_db_version, Ordering::Release);
+                let _ = self.scan_engine.set_db_version(res.new_db_version);
+                if let Some(ref cache) = self.clean_cache {
+                    let cache_bg = Arc::clone(cache);
+                    let ver = res.new_db_version;
+                    drop(tokio::task::spawn_blocking(move || {
+                        cache_bg.prune_older_versions(ver)
+                    }));
+                }
                 if let Ok(mut guard) = self.last_update_at.write() {
                     *guard = Some(Utc::now());
                 }
@@ -915,6 +1024,14 @@ impl DaemonState {
             Ok(Ok(res)) => {
                 self.ensure_cloud_provider_attached();
                 self.db_version.store(res.new_db_version, Ordering::Release);
+                let _ = self.scan_engine.set_db_version(res.new_db_version);
+                if let Some(ref cache) = self.clean_cache {
+                    let cache_bg = Arc::clone(cache);
+                    let ver = res.new_db_version;
+                    drop(tokio::task::spawn_blocking(move || {
+                        cache_bg.prune_older_versions(ver)
+                    }));
+                }
                 if let Ok(mut guard) = self.last_update_at.write() {
                     *guard = Some(Utc::now());
                 }
@@ -1083,6 +1200,58 @@ impl DaemonState {
             Err(join_err) => IpcResponse::Error {
                 message: format!("app update check task failed: {join_err}"),
             },
+        }
+    }
+
+    async fn execute_startup_audit(self: &Arc<Self>) -> IpcResponse {
+        #[cfg(windows)]
+        {
+            let engine = Arc::clone(&self.scan_engine);
+            let res = tokio::task::spawn_blocking(move || {
+                let raw_entries = s8guard_pal_win::enumerate_startup_entries();
+                let mut items: Vec<StartupAuditItem> = Vec::with_capacity(raw_entries.len());
+                for entry in raw_entries {
+                    let scan_verdict = entry.resolved_path.as_ref().and_then(|p| {
+                        if p.is_file() {
+                            Some(engine.scan_file(p).verdict)
+                        } else {
+                            None
+                        }
+                    });
+                    items.push(StartupAuditItem {
+                        source: entry.source,
+                        name: entry.name,
+                        command: entry.command,
+                        resolved_path: entry.resolved_path,
+                        suspicious_reason: entry.suspicious_reason,
+                        scan_verdict,
+                    });
+                }
+                // Surface malicious/suspicious entries first for immediate triage.
+                items.sort_by_key(|item| {
+                    let rank = match &item.scan_verdict {
+                        Some(ScanVerdict::Malicious { .. }) => 0u8,
+                        Some(ScanVerdict::Suspicious { .. }) => 1u8,
+                        _ if item.suspicious_reason.is_some() => 2u8,
+                        _ => 3u8,
+                    };
+                    (rank, item.source.clone(), item.name.clone())
+                });
+                items
+            })
+            .await;
+
+            match res {
+                Ok(items) => IpcResponse::StartupAudit { items },
+                Err(err) => IpcResponse::Error {
+                    message: format!("startup audit task failed: {err}"),
+                },
+            }
+        }
+
+        #[cfg(not(windows))]
+        {
+            IpcResponse::StartupAudit { items: Vec::new() }
         }
     }
 

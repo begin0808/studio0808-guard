@@ -131,6 +131,29 @@ export interface AppUpdateOutcome {
   releaseUrl: string;
 }
 
+export interface FrozenProcessInfo {
+  pid: number;
+  image_name: string;
+  image_path: string;
+  canary_path: string;
+  frozen_at: string;
+}
+
+export interface FrozenDispositionOutcome {
+  pid: number;
+  action: string;
+  quarantined: boolean;
+}
+
+export interface StartupAuditItem {
+  source: string;
+  name: string;
+  command: string;
+  resolved_path: string | null;
+  suspicious_reason: string | null;
+  scan_verdict: ScanVerdict | null;
+}
+
 export interface LaunchInfo {
   executable: string | null;
   searched: string[];

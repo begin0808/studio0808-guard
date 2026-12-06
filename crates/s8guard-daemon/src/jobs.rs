@@ -230,6 +230,14 @@ fn default_quick_scan_paths() -> Vec<PathBuf> {
                 .join("Startup"),
         );
     }
+    // Include resolved Windows Registry Run/RunOnce & Scheduled Task executables in Quick Scans.
+    for entry in s8guard_pal_win::enumerate_startup_entries() {
+        if let Some(exe) = entry.resolved_path {
+            if exe.is_file() {
+                out.push(exe);
+            }
+        }
+    }
     out
 }
 

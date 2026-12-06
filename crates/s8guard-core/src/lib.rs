@@ -23,9 +23,11 @@
 
 pub mod behavior_rules;
 pub mod cloud;
+pub mod document_inspect;
 pub mod hash_db;
 pub mod pe_heuristics;
 pub mod quarantine;
+pub mod scan_cache;
 pub mod scanner;
 pub mod unpacker;
 pub mod yara_engine;
@@ -39,6 +41,10 @@ pub use behavior_rules::{
 };
 
 pub use cloud::cloud_verdict_to_scan_verdict;
+pub use document_inspect::{
+    inspect_iso9660_bytes, inspect_ole2_macro_bytes, inspect_ooxml_member, inspect_pdf_bytes,
+    inspect_tar_bytes, is_iso9660_magic, is_ole2_magic, is_pdf_magic, is_tar_magic, OLE2_MAGIC,
+};
 pub use hash_db::{
     decode_hex, encode_hex, hash_bytes, hash_reader, hash_reader_counted,
     is_protected_never_malicious, parse_hash_line, BloomFilter, BloomStats, HashLookupOutcome,
@@ -57,6 +63,7 @@ pub use quarantine::{
     S8Q_FORMAT_VERSION, S8Q_HEADER_LEN, S8Q_MAGIC, S8Q_MIN_FILE_LEN, S8Q_NONCE_LEN,
     VAULT_KEY_FILENAME,
 };
+pub use scan_cache::{CleanFileCache, MAX_CLEAN_CACHE_ENTRIES};
 pub use scanner::{
     default_worker_threads, CloudReputationProvider, DirectoryScanOptions, DirectoryScanOutcome,
     EngineSnapshot, ScanEngine, ScanProgressEvent, MAX_DEFAULT_WORKER_THREADS,

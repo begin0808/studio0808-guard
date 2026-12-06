@@ -55,6 +55,7 @@ impl RunningDaemon {
         // FC-09: bring up the hot-folder / canary shields enabled in config.
         state.reconcile_shields().await;
         let update_interval = options.update_check_interval;
+        let startup_update_delay = options.startup_update_delay;
         let drain_timeout = options.shutdown_drain_timeout;
 
         // Bind the initial IPC listener synchronously BEFORE returning so
@@ -64,6 +65,7 @@ impl RunningDaemon {
             endpoint = %endpoint,
             data_dir = %state.paths().data_dir.display(),
             update_interval_secs = update_interval.as_secs(),
+            startup_update_delay_secs = ?startup_update_delay.map(|d| d.as_secs()),
             "s8guard-daemon IPC server listening"
         );
 
@@ -75,6 +77,7 @@ impl RunningDaemon {
             server_state,
             shutdown_rx,
             update_interval,
+            startup_update_delay,
             drain_timeout,
         ));
 
@@ -130,6 +133,7 @@ async fn run_daemon_supervisor(
     state: Arc<DaemonState>,
     mut shutdown_rx: watch::Receiver<bool>,
     update_interval: Duration,
+    startup_update_delay: Option<Duration>,
     drain_timeout: Duration,
 ) {
     // Phase-2 shutdown signal for active client connections, fired AFTER
@@ -144,6 +148,7 @@ async fn run_daemon_supervisor(
         scheduler_state,
         scheduler_shutdown,
         update_interval,
+        startup_update_delay,
     ));
 
     // Spawn the background scheduled quick-scan checker (60s local-clock tick).
@@ -228,12 +233,33 @@ async fn run_auto_update_scheduler(
     state: Arc<DaemonState>,
     mut shutdown_rx: watch::Receiver<bool>,
     interval_duration: Duration,
+    startup_delay: Option<Duration>,
 ) {
     // Clamp zero duration safely to prevent busy-spinning.
     let period = interval_duration.max(Duration::from_secs(1));
+
+    // Run an initial update check shortly after startup (default 20s, capped to
+    // `period` so short test intervals are never stalled) so newly installed or
+    // short-session machines stay current without waiting 6 hours.
+    if let Some(delay) = startup_delay {
+        let initial_wait = delay.min(period);
+        tokio::select! {
+            biased;
+            changed = shutdown_rx.changed() => {
+                if changed.is_err() || *shutdown_rx.borrow() {
+                    debug!("auto-update scheduler stopping during startup delay");
+                    return;
+                }
+            }
+            () = tokio::time::sleep(initial_wait) => {
+                state.run_scheduled_update_check().await;
+            }
+        }
+    }
+
     let mut ticker = tokio::time::interval(period);
-    // First tick fires immediately on creation; consume it so the first
-    // scheduled check waits one full interval (manual checks use IPC).
+    // First tick fires immediately on creation; consume it so the next
+    // scheduled check waits one full interval after the startup check.
     ticker.tick().await;
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 

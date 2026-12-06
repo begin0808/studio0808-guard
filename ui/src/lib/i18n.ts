@@ -294,6 +294,33 @@ const zh = {
   exclusionsCount: "已設定 {n} / {max} 筆",
   exclusionsLimit: "排除清單已達上限（64 筆）",
   exclusionsDuplicate: "所選路徑已在排除清單中",
+
+  // Startup auto-update, Frozen ransomware disposition & Startup audit (v1.5.0)
+  sigAutoUpdateHint: "服務啟動 20 秒後會自動檢查一次病毒碼，平時每 6 小時背景自動更新（純離線模式下自動停用）。",
+  frozenBannerTitle: "勒索防護已凍結 {n} 個可疑程序，等待您的處置",
+  frozenBannerBtn: "立即處置",
+  frozenModalTitle: "偵測到異常加密行為 — 已緊急凍結程序",
+  frozenModalDesc:
+    "勒索誘餌護盾偵測到下列程序試圖竄改受保護誘餌檔案，已立即暫停其執行。若非您主動執行的信任工具，請立刻強制終止並隔離。",
+  frozenPid: "程序編號 (PID)",
+  frozenImage: "執行檔路徑",
+  frozenDecoy: "受竄改誘餌位置",
+  frozenTerminateQuarantine: "強制終止並隔離程式",
+  frozenResume: "確認誤判・恢復執行",
+  frozenTerminatedToast: "已強制終止程序 PID {pid}",
+  frozenTerminatedQuarantinedToast: "已終止程序 PID {pid} 並將執行檔加密隔離",
+  frozenResumedToast: "已恢復程序 PID {pid} 繼續執行",
+  startupAuditTitle: "開機啟動項與排程清查",
+  startupAuditDesc:
+    "唯讀清查 Windows 登錄檔 Run / RunOnce、啟動資料夾與第三方排程工作，同步掃描啟動執行檔與可疑隱蔽指令。",
+  startupAuditRun: "立即清查開機啟動項",
+  startupAuditRunning: "清查與掃描中…",
+  startupAuditEmpty: "尚未執行清查，點擊右上角按鈕立即檢查所有開機自動啟動項目。",
+  startupAuditCount: "共清查 {n} 個開機項目（異常或警示：{risk} 筆）",
+  startupSafe: "安全",
+  startupWarn: "可疑指令",
+  startupDanger: "惡意威脅",
+  startupUnscanned: "僅指令檢查",
 };
 
 export type Dict = typeof zh;
@@ -579,6 +606,33 @@ const en: Dict = {
   exclusionsCount: "{n} / {max} configured",
   exclusionsLimit: "Exclusion list has reached the 64-entry limit",
   exclusionsDuplicate: "Selected path is already in the exclusion list",
+
+  // Startup auto-update, Frozen ransomware disposition & Startup audit (v1.5.0)
+  sigAutoUpdateHint: "Automatically checks for signature updates 20 seconds after startup and every 6 hours (disabled in offline mode).",
+  frozenBannerTitle: "Ransomware shield suspended {n} suspicious process(es) — action required",
+  frozenBannerBtn: "Review now",
+  frozenModalTitle: "Suspicious Encryption Blocked — Process Suspended",
+  frozenModalDesc:
+    "The ransomware canary shield suspended the following process after it touched a protected decoy file. Unless you recognize and trust this program, terminate and quarantine it immediately.",
+  frozenPid: "Process ID (PID)",
+  frozenImage: "Executable Path",
+  frozenDecoy: "Tampered Decoy",
+  frozenTerminateQuarantine: "Terminate & Quarantine",
+  frozenResume: "False Positive · Resume",
+  frozenTerminatedToast: "Terminated process PID {pid}",
+  frozenTerminatedQuarantinedToast: "Terminated PID {pid} and quarantined its executable",
+  frozenResumedToast: "Resumed process PID {pid}",
+  startupAuditTitle: "Startup & Scheduled Task Audit",
+  startupAuditDesc:
+    "Read-only audit of Windows Registry Run/RunOnce keys, Startup folders, and third-party Scheduled Tasks with executable scanning and command-line inspection.",
+  startupAuditRun: "Audit startup items",
+  startupAuditRunning: "Auditing & scanning…",
+  startupAuditEmpty: "Click the button to inspect all Windows startup persistence entries.",
+  startupAuditCount: "{n} startup items audited ({risk} flagged)",
+  startupSafe: "Safe",
+  startupWarn: "Suspicious",
+  startupDanger: "Malicious",
+  startupUnscanned: "Command only",
 };
 
 export const DICTS = { "zh-TW": zh, en } as const;

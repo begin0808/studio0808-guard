@@ -4,11 +4,14 @@
 
 use std::path::PathBuf;
 
+use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{AppConfig, FileScanReport, QuarantineEntry, S8Error, ScanSummary, ScanType};
+use crate::{
+    AppConfig, FileScanReport, QuarantineEntry, S8Error, ScanSummary, ScanType, ScanVerdict,
+};
 
 /// Hard maximum size in bytes for a single IPC NDJSON message (1 MiB) to prevent memory DoS.
 pub const MAX_IPC_MESSAGE_BYTES: usize = 1_048_576;
@@ -28,6 +31,29 @@ pub struct DaemonStatus {
     #[serde(default)]
     pub usb_shield_active: bool,
     pub uptime_seconds: u64,
+}
+
+/// A process currently suspended by the ransomware canary or behavior shield,
+/// awaiting explicit user disposition via IPC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrozenProcessInfo {
+    pub pid: u32,
+    pub image_name: String,
+    pub image_path: PathBuf,
+    pub canary_path: PathBuf,
+    pub frozen_at: DateTime<Utc>,
+}
+
+/// Risk and scan verdict for a single Windows startup persistence entry
+/// (Registry Run/RunOnce, Startup folders, or Scheduled Tasks).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupAuditItem {
+    pub source: String,
+    pub name: String,
+    pub command: String,
+    pub resolved_path: Option<PathBuf>,
+    pub suspicious_reason: Option<String>,
+    pub scan_verdict: Option<ScanVerdict>,
 }
 
 /// Request sent from UI or CLI to `s8guard-daemon`.
@@ -60,6 +86,15 @@ pub enum IpcRequest {
         bundle_dir: PathBuf,
     },
     CheckAppUpdate,
+    ListFrozenProcesses,
+    ResumeFrozenProcess {
+        pid: u32,
+    },
+    TerminateFrozenProcess {
+        pid: u32,
+        quarantine_image: bool,
+    },
+    AuditStartupItems,
     GetConfig,
     UpdateConfig {
         config: AppConfig,
@@ -100,6 +135,17 @@ pub enum IpcResponse {
         latest_version: String,
         update_available: bool,
         release_url: String,
+    },
+    FrozenProcesses {
+        processes: Vec<FrozenProcessInfo>,
+    },
+    FrozenProcessResolved {
+        pid: u32,
+        action: String,
+        quarantined: bool,
+    },
+    StartupAudit {
+        items: Vec<StartupAuditItem>,
     },
     Config(AppConfig),
     Ack,

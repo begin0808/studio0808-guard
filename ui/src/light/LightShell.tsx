@@ -14,26 +14,34 @@ import {
   CheckCircle2,
   CircleHelp,
   Globe,
+  Loader2,
   LockKeyhole,
+  Play,
   RefreshCcw,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  XOctagon,
 } from "lucide-react";
-import { dbVersionDate, formatDate, safeDisplay } from "../lib/format";
+import { dbVersionDate, formatDate, formatDateTime, safeDisplay } from "../lib/format";
 import { useGuard } from "../state/GuardContext";
-import { ShieldLogo } from "../components/common";
+import { Modal, SafeText, ShieldLogo } from "../components/common";
 import { DaemonBanner } from "../components/DaemonBanner";
 import { HeroScan } from "./HeroScan";
 import { AboutPanel, PrivacyPanel, ProtectionPanel, ReportsPanel, UpdatePanel, VaultPanel } from "./LightPanels";
 
 type Panel = "protection" | "privacy" | "vault" | "update" | "reports" | "about";
 
-export const APP_VERSION = "1.4.0";
+export const APP_VERSION = "1.5.0";
 
 export function LightShell() {
   const g = useGuard();
-  const { t, status } = g;
+  const { t, status, frozenProcesses } = g;
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [frozenModalDismissed, setFrozenModalDismissed] = useState(false);
+  const [frozenBusyPid, setFrozenBusyPid] = useState<number | null>(null);
+  const activeFrozen = frozenProcesses[0] ?? null;
+  const showFrozenModal = !!activeFrozen && !frozenModalDismissed;
 
   const titles: Record<Panel, string> = {
     protection: t("tileProtection"),
@@ -80,6 +88,23 @@ export function LightShell() {
         </div>
       </header>
 
+      {/* Urgent banner when ransomware canary shield has suspended a suspicious process */}
+      {frozenProcesses.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-rose-200 bg-rose-600 px-4 py-2 text-xs font-semibold text-white sm:px-6">
+          <span className="inline-flex items-center gap-2">
+            <ShieldAlert size={16} className="shrink-0" />
+            <span>{t("frozenBannerTitle", { n: frozenProcesses.length })}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setFrozenModalDismissed(false)}
+            className="rounded-full bg-white px-3 py-1 text-xs font-bold text-rose-700 hover:bg-rose-50"
+          >
+            {t("frozenBannerBtn")}
+          </button>
+        </div>
+      )}
+
       {/* Fluid scrollable main workspace — never clips content on compact screens, expands gracefully when maximised */}
       <main className="relative flex-1 overflow-x-hidden overflow-y-auto">
         {panel ? (
@@ -122,6 +147,74 @@ export function LightShell() {
         </span>
         <span className="font-mono text-slate-400">{t("footerRight", { ver: displayVersion })}</span>
       </footer>
+
+      {/* Ransomware Canary Frozen-Process Disposition Modal */}
+      <Modal
+        open={showFrozenModal}
+        onClose={frozenBusyPid !== null ? () => undefined : () => setFrozenModalDismissed(true)}
+      >
+        {activeFrozen && (
+          <>
+            <div className="flex items-center gap-3 text-rose-600">
+              <ShieldAlert size={24} className="shrink-0" />
+              <h3 className="text-lg font-bold text-slate-900">{t("frozenModalTitle")}</h3>
+            </div>
+            <p className="mt-2.5 text-sm leading-relaxed text-slate-600">{t("frozenModalDesc")}</p>
+            <dl className="mt-4 space-y-2 rounded-xl border border-rose-100 bg-rose-50/60 p-3.5 text-xs">
+              <div>
+                <dt className="font-semibold text-slate-500">{t("frozenPid")}</dt>
+                <dd className="mt-0.5 font-mono font-bold text-rose-700">
+                  {activeFrozen.image_name} (PID {activeFrozen.pid}) · {formatDateTime(activeFrozen.frozen_at)}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-slate-500">{t("frozenImage")}</dt>
+                <dd className="mt-0.5">
+                  <SafeText text={activeFrozen.image_path} className="selectable block break-all font-mono text-slate-700" />
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-slate-500">{t("frozenDecoy")}</dt>
+                <dd className="mt-0.5">
+                  <SafeText text={activeFrozen.canary_path} className="selectable block break-all font-mono text-slate-700" />
+                </dd>
+              </div>
+            </dl>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={frozenBusyPid !== null}
+                onClick={async () => {
+                  setFrozenBusyPid(activeFrozen.pid);
+                  await g.resumeFrozenProcess(activeFrozen.pid);
+                  setFrozenBusyPid(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <Play size={13} />
+                {t("frozenResume")}
+              </button>
+              <button
+                type="button"
+                disabled={frozenBusyPid !== null}
+                onClick={async () => {
+                  setFrozenBusyPid(activeFrozen.pid);
+                  await g.terminateFrozenProcess(activeFrozen.pid, true);
+                  setFrozenBusyPid(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-5 py-2 text-xs font-semibold text-white shadow hover:bg-rose-500 disabled:opacity-50"
+              >
+                {frozenBusyPid === activeFrozen.pid ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <XOctagon size={14} />
+                )}
+                {t("frozenTerminateQuarantine")}
+              </button>
+            </div>
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

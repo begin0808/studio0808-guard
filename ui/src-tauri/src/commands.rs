@@ -7,7 +7,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use s8guard_types::{AppConfig, DaemonStatus, IpcRequest, IpcResponse, QuarantineEntry, ScanType};
+use s8guard_types::{
+    AppConfig, DaemonStatus, FrozenProcessInfo, IpcRequest, IpcResponse, QuarantineEntry, ScanType,
+    StartupAuditItem,
+};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
@@ -97,6 +100,14 @@ pub struct AppUpdateOutcome {
     pub latest_version: String,
     pub update_available: bool,
     pub release_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrozenDispositionOutcome {
+    pub pid: u32,
+    pub action: String,
+    pub quarantined: bool,
 }
 
 fn unexpected(expected: &str, actual: &IpcResponse) -> UiError {
@@ -325,6 +336,90 @@ pub async fn apply_offline_update(
 #[tauri::command]
 pub fn take_pending_scan(pending: State<'_, PendingScanState>) -> Option<String> {
     pending.take()
+}
+
+#[tauri::command]
+pub async fn list_frozen_processes(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<Vec<FrozenProcessInfo>> {
+    match bridge
+        .request(&app, IpcRequest::ListFrozenProcesses)
+        .await?
+    {
+        IpcResponse::FrozenProcesses { processes } => Ok(processes),
+        other => Err(unexpected("FrozenProcesses", &other)),
+    }
+}
+
+#[tauri::command]
+pub async fn resume_frozen_process(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    pid: u32,
+) -> UiResult<FrozenDispositionOutcome> {
+    if pid == 0 {
+        return Err(UiError::InvalidInput("PID must be non-zero".to_string()));
+    }
+    match bridge
+        .request(&app, IpcRequest::ResumeFrozenProcess { pid })
+        .await?
+    {
+        IpcResponse::FrozenProcessResolved {
+            pid,
+            action,
+            quarantined,
+        } => Ok(FrozenDispositionOutcome {
+            pid,
+            action,
+            quarantined,
+        }),
+        other => Err(unexpected("FrozenProcessResolved", &other)),
+    }
+}
+
+#[tauri::command]
+pub async fn terminate_frozen_process(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    pid: u32,
+    quarantine_image: bool,
+) -> UiResult<FrozenDispositionOutcome> {
+    if pid == 0 {
+        return Err(UiError::InvalidInput("PID must be non-zero".to_string()));
+    }
+    match bridge
+        .request(
+            &app,
+            IpcRequest::TerminateFrozenProcess {
+                pid,
+                quarantine_image,
+            },
+        )
+        .await?
+    {
+        IpcResponse::FrozenProcessResolved {
+            pid,
+            action,
+            quarantined,
+        } => Ok(FrozenDispositionOutcome {
+            pid,
+            action,
+            quarantined,
+        }),
+        other => Err(unexpected("FrozenProcessResolved", &other)),
+    }
+}
+
+#[tauri::command]
+pub async fn audit_startup_items(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<Vec<StartupAuditItem>> {
+    match bridge.request(&app, IpcRequest::AuditStartupItems).await? {
+        IpcResponse::StartupAudit { items } => Ok(items),
+        other => Err(unexpected("StartupAudit", &other)),
+    }
 }
 
 /// Checks GitHub Releases (through `s8guard-daemon`, strictly honouring

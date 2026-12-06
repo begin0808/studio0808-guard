@@ -522,7 +522,8 @@
       <h1 data-i18n="pageTitle">版本功能與更新說明</h1>
       <p class="subtitle" data-i18n="pageSub">完整紀錄 Studio0808 Guard 每個正式版本的新增功能、介面優化與安全修正，方便快速掌握歷代演進。</p>
       <div class="ver-jumps" aria-label="快速跳至版本">
-        <a class="ver-jump latest" href="#v1.4.0" data-i18n="jumpLatest">v1.4.0（最新）</a>
+        <a class="ver-jump latest" href="#v1.5.0" data-i18n="jumpLatest">v1.5.0（最新）</a>
+        <a class="ver-jump" href="#v1.4.0">v1.4.0</a>
         <a class="ver-jump" href="#v1.3.0">v1.3.0</a>
         <a class="ver-jump" href="#v1.2.0">v1.2.0</a>
         <a class="ver-jump" href="#v1.1.0">v1.1.0</a>
@@ -531,12 +532,53 @@
     </section>
 
     <section class="timeline" aria-label="歷代版本紀錄">
+      <!-- v1.5.0 -->
+      <article id="v1.5.0" class="release-card is-latest">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v1.5.0</span>
+            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
+            <span class="rel-date" data-i18n="date150">2026 年 12 月 6 日</span>
+            <div class="rel-headline" data-i18n="hl150">開機自動更新病毒碼、增量掃描快取、勒索凍結處置彈窗、開機啟動項清查與 Office/PDF/ISO 深度剖析</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v1.5.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.5.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span class="rel-dl-text" data-i18n="dl150">下載 v1.5.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c150_1t">服務啟動 20 秒自動檢查病毒碼</strong><span data-i18n="c150_1d">：剛安裝完成或每次開機後 20 秒即自動在背景檢查並熱更新最新簽章病毒碼（純離線模式下維持零封包硬阻擋），不必再等滿 6 小時。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c150_2t">勒索誘餌凍結程序桌面處置閉環</strong><span data-i18n="c150_2d">：當勒索軟體觸發誘餌遭秒級凍結時，桌面主動跳出高醒目處置警示列與彈窗，可直接一鍵「強制終止並隔離程式」或「確認誤判・恢復執行」。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c150_3t">SQLite 增量掃描快取（大幅加速二次掃描）</strong><span data-i18n="c150_3d">：安全快取已驗明無毒檔案的路徑、大小、修改時間、病毒碼版號與靈敏度；檔案一有變動或病毒碼換版即自動失效重掃，大幅縮短全機掃描時間。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c150_4t">Windows 開機啟動項與排程工作清查</strong><span data-i18n="c150_4d">：唯讀稽核登錄檔 Run / RunOnce、啟動資料夾與第三方排程工作 XML，自動納入「快速掃描」，並於「掃描與紀錄」提供一鍵開機啟動項健檢與隔離。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c150_5t">釣魚附件純記憶體深度剖析（Office / PDF / ISO / TAR）</strong><span data-i18n="c150_5d">：新增 OLE2/OOXML 自動執行巨集與遠端範本注入偵測、PDF 惡意自動啟動動作剖析、零拷貝 ISO 9660 與 TAR 映像檔掃描，以及 HTML 走私與 RTF 漏洞誘餌 YARA-X 規則。</span></div>
+          </li>
+        </ul>
+      </article>
+
       <!-- v1.4.0 -->
-      <article id="v1.4.0" class="release-card is-latest">
+      <article id="v1.4.0" class="release-card">
         <div class="rel-header">
           <div class="rel-title-group">
             <span class="rel-ver">v1.4.0</span>
-            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
             <span class="rel-date" data-i18n="date140">2026 年 12 月 6 日</span>
             <div class="rel-headline" data-i18n="hl140">排程自動掃描、排除清單、還原並排除、系統匣變色與 Windows 原生通知</div>
           </div>
@@ -756,10 +798,23 @@
         backHome: "Back to Homepage",
         pageTitle: "Release Notes & Changelog",
         pageSub: "Full history of new features, UI improvements, and security fixes across every official Studio0808 Guard release.",
-        jumpLatest: "v1.4.0 (Latest)",
+        jumpLatest: "v1.5.0 (Latest)",
         latestBadge: "Latest",
         tagNew: "New",
         tagImp: "Improved",
+        date150: "Dec 6, 2026",
+        hl150: "Startup Auto-Update, Clean-File Scan Cache, Frozen Process Modal, Startup Audit & Office/PDF/ISO Deep Inspection",
+        dl150: "Download v1.5.0 Installer",
+        c150_1t: "Automatic Signature Check 20s After Startup",
+        c150_1d: ": Automatically checks and hot-reloads the latest signed signatures 20 seconds after installation or boot (strictly blocked in offline mode) without waiting 6 hours.",
+        c150_2t: "Ransomware Frozen-Process Disposition Modal",
+        c150_2d: ": When the canary shield freezes a suspicious process, the desktop UI raises a prominent disposition banner and modal to Terminate & Quarantine or Resume in one click.",
+        c150_3t: "SQLite Incremental Clean-File Cache",
+        c150_3d: ": Safely caches verified-clean files keyed by path, size, mtime, signature version, and sensitivity — automatically invalidating on any file edit or DB update to dramatically accelerate repeat scans.",
+        c150_4t: "Windows Startup & Scheduled Task Audit",
+        c150_4d: ": Read-only audit of Registry Run/RunOnce keys, Startup folders, and third-party Scheduled Task XMLs — automatically scanned during Quick Scans with a dedicated one-click audit panel.",
+        c150_5t: "Deep Phishing Attachment Inspection (Office / PDF / ISO / TAR)",
+        c150_5d: ": Pure-Rust static inspection for OLE2/OOXML auto-exec macros & remote templates, malicious PDF /OpenAction launches, zero-copy ISO 9660 & TAR containers, plus HTML smuggling and RTF exploit YARA-X rules.",
         date140: "Dec 6, 2026",
         hl140: "Scheduled Auto Scans, Scan Exclusions, Restore & Exclude, Dynamic Tray Icons & Native Toast Notifications",
         dl140: "Download v1.4.0 Installer",

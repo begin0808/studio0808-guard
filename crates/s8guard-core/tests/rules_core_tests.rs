@@ -362,6 +362,14 @@ fn core_rules_stay_silent_on_benign_look_alikes() {
             "benign DPAPI credential backup utility (no crypto wallet, no C2 webhook)",
             b"CryptUnprotectData\0Local State\0Login Data\0export_encrypted_vault.json".to_vec(),
         ),
+        (
+            "benign HTML page with normal download link",
+            b"<html><body><a href=\"report.pdf\" download>Download PDF</a></body></html>".to_vec(),
+        ),
+        (
+            "benign RTF letter without embedded exploit objects",
+            b"{\\rtf1\\ansi Hello team, attached are the meeting minutes for Q4. }".to_vec(),
+        ),
         ("0-byte empty file", Vec::new()),
     ];
 
@@ -428,5 +436,23 @@ fn core_phishing_and_infostealer_rules_detect_positive_samples() {
         hits.iter()
             .any(|r| r == "S8C_Infostealer_Credential_Wallet_C2"),
         "expected S8C_Infostealer_Credential_Wallet_C2 hit, got {hits:?}"
+    );
+
+    // 4. HTML Smuggling reconstructing an .iso blob client-side
+    let html_smug = b"<html><script>var d=atob('AAAA');var b=new Blob([d]);var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='invoice.iso';a.click();</script></html>";
+    let hits = matched_rules(&engine, html_smug);
+    assert!(
+        hits.iter()
+            .any(|r| r == "S8C_Phishing_HTML_Smuggling_Blob_ISO"),
+        "expected S8C_Phishing_HTML_Smuggling_Blob_ISO hit, got {hits:?}"
+    );
+
+    // 5. Weaponized RTF Equation.3 exploit document
+    let rtf_exp = b"{\\rtf1\\ansi{\\object\\objemb{\\*\\objclass Equation.3}{\\*\\objdata 010500000200000002ce020000000000c000000000000046}}}";
+    let hits = matched_rules(&engine, rtf_exp);
+    assert!(
+        hits.iter()
+            .any(|r| r == "S8C_Office_RTF_Equation_Exploit_Lure"),
+        "expected S8C_Office_RTF_Equation_Exploit_Lure hit, got {hits:?}"
     );
 }

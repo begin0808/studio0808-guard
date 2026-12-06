@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-terminate-frozen-process"
+description = "Enables the terminate_frozen_process command without any pre-configured scope."
+commands.allow = ["terminate_frozen_process"]
+
+[[permission]]
+identifier = "deny-terminate-frozen-process"
+description = "Denies the terminate_frozen_process command without any pre-configured scope."
+commands.deny = ["terminate_frozen_process"]

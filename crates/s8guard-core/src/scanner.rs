@@ -38,10 +38,15 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use crate::document_inspect::{
+    inspect_iso9660_bytes, inspect_ole2_macro_bytes, inspect_ooxml_member, inspect_pdf_bytes,
+    inspect_tar_bytes, is_iso9660_magic, is_ole2_magic, is_pdf_magic, is_tar_magic,
+};
 use crate::hash_db::{
     hash_bytes, HashLookupOutcome, Sha256Digest, SignatureHashStore, HASH_READ_BUFFER_SIZE,
 };
 use crate::pe_heuristics::{analyze_pe_bytes, is_pe_magic};
+use crate::scan_cache::CleanFileCache;
 use crate::unpacker::{inspect_zip_bytes, is_zip_magic, ArchiveLimits, ArchiveTraversalAction};
 use crate::yara_engine::YaraEngine;
 
@@ -77,6 +82,11 @@ pub struct EngineSnapshot {
     pub config: AppConfig,
     /// Optional cloud reputation provider (hard-bypassed whenever `config.offline_mode == true`).
     cloud_provider: Option<Arc<dyn CloudReputationProvider>>,
+    /// Optional incremental clean-file scan cache (invalidated automatically when
+    /// `db_version`, `config.heuristic_sensitivity`, size, or mtime changes).
+    clean_cache: Option<Arc<CleanFileCache>>,
+    /// Active signature database version tag paired with `clean_cache`.
+    db_version: u64,
 }
 
 impl EngineSnapshot {
@@ -92,6 +102,8 @@ impl EngineSnapshot {
             yara_engine,
             config,
             cloud_provider: None,
+            clean_cache: None,
+            db_version: 0,
         })
     }
 
@@ -99,6 +111,14 @@ impl EngineSnapshot {
     #[must_use]
     pub fn with_cloud_provider(mut self, provider: Arc<dyn CloudReputationProvider>) -> Self {
         self.cloud_provider = Some(provider);
+        self
+    }
+
+    /// Attaches an optional incremental [`CleanFileCache`] paired with `db_version`.
+    #[must_use]
+    pub fn with_clean_cache(mut self, cache: Arc<CleanFileCache>, db_version: u64) -> Self {
+        self.clean_cache = Some(cache);
+        self.db_version = db_version;
         self
     }
 
@@ -238,6 +258,8 @@ impl ScanEngine {
             yara_engine: Arc::clone(&current.yara_engine),
             config,
             cloud_provider: current.cloud_provider.clone(),
+            clean_cache: current.clean_cache.clone(),
+            db_version: current.db_version,
         };
         *guard = Arc::new(next);
         Ok(())
@@ -256,6 +278,25 @@ impl ScanEngine {
             yara_engine: Arc::clone(&current.yara_engine),
             config: current.config.clone(),
             cloud_provider: provider,
+            clean_cache: current.clean_cache.clone(),
+            db_version: current.db_version,
+        };
+        *guard = Arc::new(next);
+        Ok(())
+    }
+
+    /// Atomically updates the signature database version tag tracked by the incremental
+    /// clean-file cache so stale entries are bypassed immediately after a hot reload.
+    pub fn set_db_version(&self, db_version: u64) -> Result<(), S8Error> {
+        let mut guard = self.snapshot.write().map_err(|_| snapshot_lock_err())?;
+        let current = Arc::clone(&guard);
+        let next = EngineSnapshot {
+            hash_store: Arc::clone(&current.hash_store),
+            yara_engine: Arc::clone(&current.yara_engine),
+            config: current.config.clone(),
+            cloud_provider: current.cloud_provider.clone(),
+            clean_cache: current.clean_cache.clone(),
+            db_version,
         };
         *guard = Arc::new(next);
         Ok(())
@@ -275,6 +316,8 @@ impl ScanEngine {
             yara_engine,
             config: current.config.clone(),
             cloud_provider: current.cloud_provider.clone(),
+            clean_cache: current.clean_cache.clone(),
+            db_version: current.db_version,
         };
         *guard = Arc::new(next);
         Ok(())
@@ -362,6 +405,19 @@ impl ScanEngine {
             return build_report(path_buf, 0, None, started, ScanVerdict::Clean);
         }
 
+        let mtime = meta.modified().ok();
+        if let (Some(cache), Some(file_mtime)) = (&snap.clean_cache, mtime) {
+            if cache.is_clean_hit(
+                path,
+                declared_size,
+                file_mtime,
+                snap.db_version,
+                snap.config.heuristic_sensitivity,
+            ) {
+                return build_report(path_buf, declared_size, None, started, ScanVerdict::Clean);
+            }
+        }
+
         let max_file_bytes = snap.config.max_file_size_mb.saturating_mul(1024 * 1024);
         if declared_size > max_file_bytes {
             return build_report(
@@ -437,6 +493,15 @@ impl ScanEngine {
         let sig_trust = if is_pe_magic(&bytes) || has_signed_executable_extension(path) {
             match self.pal.verify_code_signature(path) {
                 Ok(SignatureTrust::TrustedOsVendor { subject }) => {
+                    if let (Some(cache), Some(file_mtime)) = (&snap.clean_cache, mtime) {
+                        cache.record_clean(
+                            path,
+                            actual_size,
+                            file_mtime,
+                            snap.db_version,
+                            snap.config.heuristic_sensitivity,
+                        );
+                    }
                     return build_report(
                         path_buf,
                         actual_size,
@@ -519,6 +584,20 @@ impl ScanEngine {
             .unwrap_or_else(|| path.display().to_string());
 
         let verdict = analyze_content_stage3(&bytes, &digest, &sig_trust, &display_label, snap);
+        if matches!(
+            verdict,
+            ScanVerdict::Clean | ScanVerdict::WhitelistedTrustedSigner { .. }
+        ) {
+            if let (Some(cache), Some(file_mtime)) = (&snap.clean_cache, mtime) {
+                cache.record_clean(
+                    path,
+                    actual_size,
+                    file_mtime,
+                    snap.db_version,
+                    snap.config.heuristic_sensitivity,
+                );
+            }
+        }
         build_report(path_buf, actual_size, Some(sha256_hex), started, verdict)
     }
 
@@ -999,6 +1078,78 @@ fn analyze_content_stage3(
         }
     }
 
+    // 3.1b Pure-memory ISO 9660 & POSIX TAR phishing container inspection.
+    if is_iso9660_magic(bytes) || is_tar_magic(bytes) {
+        let limits = ArchiveLimits::from_config(&snap.config);
+        let mut container_malicious: Option<ScanVerdict> = None;
+
+        let mut handle_member =
+            |breadcrumb: &str, member_bytes: &[u8]| -> Result<ArchiveTraversalAction, S8Error> {
+                let member_verdict = scan_archive_member_bytes(member_bytes, breadcrumb, snap);
+                match member_verdict {
+                    ScanVerdict::Malicious {
+                        threat_name,
+                        severity,
+                        source,
+                    } => {
+                        container_malicious = Some(ScanVerdict::Malicious {
+                            threat_name: format!("{threat_name} ({breadcrumb})"),
+                            severity,
+                            source,
+                        });
+                        Ok(ArchiveTraversalAction::Stop)
+                    }
+                    ScanVerdict::Suspicious {
+                        threat_name,
+                        score,
+                        reasons,
+                    } => {
+                        update_best_suspicious(
+                            &mut best_suspicious,
+                            ScanVerdict::Suspicious {
+                                threat_name: format!("{threat_name} ({breadcrumb})"),
+                                score,
+                                reasons,
+                            },
+                        );
+                        Ok(ArchiveTraversalAction::Continue)
+                    }
+                    _ => Ok(ArchiveTraversalAction::Continue),
+                }
+            };
+
+        let container_res = if is_iso9660_magic(bytes) {
+            inspect_iso9660_bytes(bytes, display_label, &limits, &mut handle_member)
+        } else {
+            inspect_tar_bytes(bytes, display_label, &limits, &mut handle_member)
+        };
+
+        if let Some(verdict) = container_malicious {
+            return verdict;
+        }
+        if let Err(S8Error::ArchiveBombDetected { reason }) = container_res {
+            return ScanVerdict::Malicious {
+                threat_name: format!("ArchiveBombDetected: {reason}"),
+                severity: ThreatSeverity::High,
+                source: DetectionSource::Heuristic {
+                    score: 95,
+                    reasons: vec![format!("ArchiveBombDetected: {reason}")],
+                },
+            };
+        }
+    }
+
+    // 3.1c Static PDF & legacy Office OLE2 macro analysis.
+    if is_pdf_magic(bytes) {
+        if let Some(verdict) = inspect_pdf_bytes(bytes) {
+            return verdict;
+        }
+    } else if is_ole2_magic(bytes) {
+        if let Some(verdict) = inspect_ole2_macro_bytes(bytes) {
+            return verdict;
+        }
+    }
+
     // 3.2 YARA-X compiled rule matching.
     match snap.yara_engine.scan_bytes(bytes) {
         Ok(report) => {
@@ -1078,13 +1229,22 @@ fn analyze_content_stage3(
 
 /// Runs the in-memory Stage 1 -> Stage 3 checks on a single unpacked archive member
 /// (nested ZIP recursion itself is handled directly by [`inspect_zip_bytes`]).
-fn scan_archive_member_bytes(
-    bytes: &[u8],
-    _breadcrumb: &str,
-    snap: &EngineSnapshot,
-) -> ScanVerdict {
+fn scan_archive_member_bytes(bytes: &[u8], breadcrumb: &str, snap: &EngineSnapshot) -> ScanVerdict {
     if bytes.is_empty() {
         return ScanVerdict::Clean;
+    }
+
+    if let Some(verdict) = inspect_ooxml_member(breadcrumb, bytes) {
+        return verdict;
+    }
+    if is_pdf_magic(bytes) {
+        if let Some(verdict) = inspect_pdf_bytes(bytes) {
+            return verdict;
+        }
+    } else if is_ole2_magic(bytes) {
+        if let Some(verdict) = inspect_ole2_macro_bytes(bytes) {
+            return verdict;
+        }
     }
 
     let digest = hash_bytes(bytes);

@@ -70,6 +70,8 @@ pub mod restart_manager;
 #[cfg(all(windows, feature = "win-service"))]
 pub mod service;
 #[cfg(windows)]
+pub mod startup;
+#[cfg(windows)]
 mod win_util;
 
 #[cfg(feature = "tokio-pipe")]
@@ -107,4 +109,9 @@ pub use restart_manager::{
 #[cfg(all(windows, feature = "win-service"))]
 pub use service::{
     run_windows_service, ServiceLifecycleEvent, ServiceStatusReporter, DEFAULT_WINDOWS_SERVICE_NAME,
+};
+#[cfg(windows)]
+pub use startup::{
+    assess_startup_command_risk, enumerate_startup_entries, extract_executable_from_command,
+    RawStartupEntry, MAX_STARTUP_ENTRIES,
 };
