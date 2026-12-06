@@ -23,7 +23,8 @@ pub use config::{
 pub use error::S8Error;
 pub use ipc::{
     decode_ndjson, encode_ndjson, DaemonStatus, FrozenProcessInfo, IpcEvent, IpcRequest,
-    IpcResponse, MemoryScanFinding, MemoryScanSummary, StartupAuditItem, IPC_PAYLOAD_LIMIT_ERROR,
+    IpcResponse, MemoryScanFinding, MemoryScanSummary, NetworkAuditSummary, NetworkConnectionItem,
+    SecurityPostureCheck, SecurityPostureReport, StartupAuditItem, IPC_PAYLOAD_LIMIT_ERROR,
     MAX_IPC_MESSAGE_BYTES,
 };
 pub use quarantine::QuarantineEntry;

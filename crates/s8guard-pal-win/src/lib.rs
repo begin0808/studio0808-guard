@@ -62,7 +62,11 @@ pub mod known_folders;
 #[cfg(windows)]
 pub mod mem_scan;
 #[cfg(windows)]
+pub mod net_audit;
+#[cfg(windows)]
 mod platform;
+#[cfg(windows)]
+pub mod posture;
 #[cfg(windows)]
 pub mod power;
 #[cfg(windows)]
@@ -96,7 +100,14 @@ pub use known_folders::{known_folder_path, KnownFolder};
 #[cfg(windows)]
 pub use mem_scan::{scan_live_process_memory, MemoryRegionChunk, MemoryWalkStats};
 #[cfg(windows)]
+pub use net_audit::{
+    assess_connection_risk, enumerate_outbound_tcp_connections, RawNetworkConnection,
+    MAX_NETWORK_AUDIT_ITEMS,
+};
+#[cfg(windows)]
 pub use platform::{is_locked_error, WindowsPlatform};
+#[cfg(windows)]
+pub use posture::{evaluate_windows_posture_checks, posture_grade};
 #[cfg(windows)]
 pub use power::{query_host_environment, HostEnvironmentState};
 #[cfg(windows)]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-audit-security-posture"
+description = "Enables the audit_security_posture command without any pre-configured scope."
+commands.allow = ["audit_security_posture"]
+
+[[permission]]
+identifier = "deny-audit-security-posture"
+description = "Denies the audit_security_posture command without any pre-configured scope."
+commands.deny = ["audit_security_posture"]

@@ -1,0 +1,22 @@
+# Created using Studio0808 Guard winget manifest generator
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+
+PackageIdentifier: Studio0808.Guard
+PackageVersion: 1.7.0
+InstallerLocale: en-US
+Platform:
+- Windows.Desktop
+MinimumOSVersion: 10.0.19041.0
+InstallerType: nullsoft
+Scope: machine
+InstallModes:
+- interactive
+- silent
+UpgradeBehavior: install
+ReleaseDate: 2026-12-06
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/begin0808/studio0808-guard/releases/download/v1.7.0/Studio0808.Guard_1.7.0_x64-setup.exe
+  InstallerSha256: EF3C54495343638A4152392C3CA0082D45EE5A80EB2ADB816DA8110C8DFC9096
+ManifestType: installer
+ManifestVersion: 1.6.0

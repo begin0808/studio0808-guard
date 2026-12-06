@@ -192,6 +192,46 @@ export interface StartupAuditItem {
   scan_verdict: ScanVerdict | null;
 }
 
+export interface NetworkConnectionItem {
+  pid: number;
+  process_name: string;
+  image_path: string | null;
+  local_addr: string;
+  local_port: number;
+  remote_addr: string;
+  remote_port: number;
+  state: string;
+  risk_level: "malicious" | "suspicious" | "safe" | string;
+  risk_reason: string | null;
+}
+
+export interface NetworkAuditSummary {
+  total_connections: number;
+  flagged_count: number;
+  c2_intel_count: number;
+  c2_intel_updated_at: string | null;
+  duration_ms: number;
+  connections: NetworkConnectionItem[];
+}
+
+export interface SecurityPostureCheck {
+  id: string;
+  status: "pass" | "warn" | "fail" | string;
+  score: number;
+  max_score: number;
+  detail_zh: string;
+  detail_en: string;
+  remediation_zh: string | null;
+  remediation_en: string | null;
+}
+
+export interface SecurityPostureReport {
+  score: number;
+  grade: string;
+  checked_at: string;
+  checks: SecurityPostureCheck[];
+}
+
 export interface QuarantinePruneOutcome {
   removedCount: number;
   reclaimedBytes: number;

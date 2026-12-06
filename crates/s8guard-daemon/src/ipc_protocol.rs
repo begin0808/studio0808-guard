@@ -181,6 +181,20 @@ mod tests {
                 duration_ms: 120,
                 findings: vec![],
             }),
+            IpcResponse::NetworkAudit(s8guard_types::NetworkAuditSummary {
+                total_connections: 4,
+                flagged_count: 0,
+                c2_intel_count: 250,
+                c2_intel_updated_at: Some(now),
+                duration_ms: 15,
+                connections: vec![],
+            }),
+            IpcResponse::SecurityPosture(s8guard_types::SecurityPostureReport {
+                score: 95,
+                grade: "A".to_string(),
+                checked_at: now,
+                checks: vec![],
+            }),
             IpcResponse::Ack,
             IpcResponse::Error {
                 message: "boom".to_string(),

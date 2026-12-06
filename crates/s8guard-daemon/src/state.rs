@@ -5,6 +5,8 @@
 //! `s8guard-pal` / `s8guard-pal-win`, configuration persistence, audit logging, and scan
 //! job orchestration.
 
+use std::collections::HashSet;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -20,7 +22,8 @@ use s8guard_core::{
 use s8guard_pal::PlatformSecurity;
 use s8guard_types::{
     AppConfig, DaemonStatus, FrozenProcessInfo, IpcEvent, IpcRequest, IpcResponse,
-    MemoryScanFinding, MemoryScanSummary, S8Error, ScanSummary, ScanType, ScanVerdict,
+    MemoryScanFinding, MemoryScanSummary, NetworkAuditSummary, NetworkConnectionItem, S8Error,
+    ScanSummary, ScanType, ScanVerdict, SecurityPostureCheck, SecurityPostureReport,
     StartupAuditItem, ThreatSeverity, MAX_EXCLUDED_PATHS,
 };
 use s8guard_updater::{SignatureUpdater, UpdateOptions, VerifyingKey};
@@ -154,6 +157,12 @@ pub struct DispatchOutcome {
     pub deferred_scan: Option<DeferredScanLaunch>,
 }
 
+#[derive(Default)]
+struct C2BlocklistCache {
+    ips: HashSet<Ipv4Addr>,
+    updated_at: Option<DateTime<Utc>>,
+}
+
 /// Shared runtime state of `s8guard-daemon`.
 pub struct DaemonState {
     paths: DaemonPaths,
@@ -174,6 +183,7 @@ pub struct DaemonState {
     clean_cache: Option<Arc<CleanFileCache>>,
     history_store: Option<Arc<ScanHistoryStore>>,
     realtime_paused_until: Arc<RwLock<Option<DateTime<Utc>>>>,
+    c2_blocklist: Arc<RwLock<C2BlocklistCache>>,
 }
 
 impl DaemonState {
@@ -310,6 +320,9 @@ impl DaemonState {
             options.shields.clone(),
         )?);
 
+        let c2_cache_path = paths.db_dir.join("c2_blocklist.txt");
+        let initial_c2 = load_cached_c2_blocklist(&c2_cache_path);
+
         Ok(Arc::new(Self {
             paths,
             pal,
@@ -329,6 +342,7 @@ impl DaemonState {
             clean_cache,
             history_store,
             realtime_paused_until: Arc::new(RwLock::new(None)),
+            c2_blocklist: Arc::new(RwLock::new(initial_c2)),
         }))
     }
 
@@ -830,6 +844,24 @@ impl DaemonState {
                 }
             }
 
+            IpcRequest::AuditNetworkConnections => {
+                info!(client_pid = ?peer.pid, "active network & C2 connection audit requested");
+                let resp = self.execute_network_audit().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::AuditSecurityPosture => {
+                info!(client_pid = ?peer.pid, "Windows security posture health check requested");
+                let resp = self.execute_security_posture_audit().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
             IpcRequest::ListScanHistory { limit } => {
                 let entries = match &self.history_store {
                     Some(store) => {
@@ -902,6 +934,7 @@ impl DaemonState {
         info!("starting scheduled background signature update check");
         let _ = self.execute_update_check(true).await;
         let _ = self.execute_prune_quarantine().await;
+        self.refresh_c2_blocklist_if_stale().await;
     }
 
     async fn execute_prune_quarantine(self: &Arc<Self>) -> IpcResponse {
@@ -1637,6 +1670,235 @@ impl DaemonState {
         }
     }
 
+    /// Refreshes the free abuse.ch Feodo Tracker C2 IP blocklist if stale (> 6 hours)
+    /// and `offline_mode == false` (`v1.8.0`). Fails open to cached data on network error.
+    async fn refresh_c2_blocklist_if_stale(self: &Arc<Self>) {
+        const FEODO_URL: &str =
+            "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt";
+        const MAX_FEED_BYTES: u64 = 512 * 1024;
+
+        let Ok(cfg) = self.current_config() else {
+            return;
+        };
+        if cfg.offline_mode {
+            return;
+        }
+        let needs_refresh = self.c2_blocklist.read().ok().is_none_or(|g| {
+            g.ips.is_empty()
+                || g.updated_at
+                    .is_none_or(|ts| Utc::now().signed_duration_since(ts).num_hours() >= 6)
+        });
+        if !needs_refresh {
+            return;
+        }
+
+        let cache_path = self.paths.db_dir.join("c2_blocklist.txt");
+        let fetched = tokio::task::spawn_blocking(move || -> Option<HashSet<Ipv4Addr>> {
+            use std::io::Read;
+            let client = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(6))
+                .redirect(reqwest::redirect::Policy::limited(3))
+                .user_agent(format!("s8guard-daemon/{}", env!("CARGO_PKG_VERSION")))
+                .build()
+                .ok()?;
+            let resp = client.get(FEODO_URL).send().ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let mut body = Vec::new();
+            resp.take(MAX_FEED_BYTES).read_to_end(&mut body).ok()?;
+            let text = String::from_utf8_lossy(&body);
+            let ips = parse_ipv4_blocklist(&text);
+            if ips.is_empty() {
+                return None;
+            }
+            let _ = std::fs::write(&cache_path, text.as_bytes());
+            Some(ips)
+        })
+        .await
+        .ok()
+        .flatten();
+
+        if let Some(ips) = fetched {
+            let count = ips.len();
+            if let Ok(mut guard) = self.c2_blocklist.write() {
+                guard.ips = ips;
+                guard.updated_at = Some(Utc::now());
+            }
+            info!(c2_ips = count, "updated Feodo Tracker C2 IP blocklist");
+        }
+    }
+
+    async fn execute_network_audit(self: &Arc<Self>) -> IpcResponse {
+        self.refresh_c2_blocklist_if_stale().await;
+
+        let (c2_ips, updated_at) = self
+            .c2_blocklist
+            .read()
+            .map(|g| (g.ips.clone(), g.updated_at))
+            .unwrap_or_else(|_| (HashSet::new(), None));
+        let c2_intel_count = u32::try_from(c2_ips.len()).unwrap_or(u32::MAX);
+        let started = Instant::now();
+
+        #[cfg(windows)]
+        {
+            let res = tokio::task::spawn_blocking(move || {
+                let raw = s8guard_pal_win::enumerate_outbound_tcp_connections(&c2_ips);
+                let connections: Vec<NetworkConnectionItem> = raw
+                    .into_iter()
+                    .map(|c| NetworkConnectionItem {
+                        pid: c.pid,
+                        process_name: c.process_name,
+                        image_path: c.image_path,
+                        local_addr: c.local_addr,
+                        local_port: c.local_port,
+                        remote_addr: c.remote_addr,
+                        remote_port: c.remote_port,
+                        state: c.state,
+                        risk_level: c.risk_level,
+                        risk_reason: c.risk_reason,
+                    })
+                    .collect();
+                let total_connections = u32::try_from(connections.len()).unwrap_or(u32::MAX);
+                let flagged_count = u32::try_from(
+                    connections
+                        .iter()
+                        .filter(|c| c.risk_level != "safe")
+                        .count(),
+                )
+                .unwrap_or(u32::MAX);
+                NetworkAuditSummary {
+                    total_connections,
+                    flagged_count,
+                    c2_intel_count,
+                    c2_intel_updated_at: updated_at,
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    connections,
+                }
+            })
+            .await;
+
+            match res {
+                Ok(summary) => IpcResponse::NetworkAudit(summary),
+                Err(err) => IpcResponse::Error {
+                    message: format!("network audit task failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            IpcResponse::NetworkAudit(NetworkAuditSummary {
+                total_connections: 0,
+                flagged_count: 0,
+                c2_intel_count,
+                c2_intel_updated_at: updated_at,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                connections: Vec::new(),
+            })
+        }
+    }
+
+    async fn execute_security_posture_audit(self: &Arc<Self>) -> IpcResponse {
+        let shield_status = self.shields.status();
+        let db_ver = self.db_version.load(Ordering::Acquire);
+        let paused = self.active_realtime_pause_until().is_some();
+
+        let s8_check = {
+            let active_shields = u8::from(shield_status.realtime_active && !paused)
+                + u8::from(shield_status.canary_active)
+                + u8::from(shield_status.usb_active);
+            if active_shields >= 2 && db_ver > 0 {
+                SecurityPostureCheck {
+                    id: "s8guard_shields".to_string(),
+                    status: "pass".to_string(),
+                    score: 10,
+                    max_score: 10,
+                    detail_zh: format!(
+                        "Studio0808 Guard 即時護盾運作中（啟用 {active_shields} 項、病毒碼 v{db_ver}）"
+                    ),
+                    detail_en: format!(
+                        "Studio0808 Guard active shields running ({active_shields} enabled, DB v{db_ver})"
+                    ),
+                    remediation_zh: None,
+                    remediation_en: None,
+                }
+            } else if active_shields >= 1 || db_ver > 0 {
+                SecurityPostureCheck {
+                    id: "s8guard_shields".to_string(),
+                    status: "warn".to_string(),
+                    score: 5,
+                    max_score: 10,
+                    detail_zh: "Studio0808 Guard 部分即時護盾或病毒碼尚未完全就緒".to_string(),
+                    detail_en: "Some Studio0808 Guard shields or signatures are not yet active"
+                        .to_string(),
+                    remediation_zh: Some(
+                        "建議於「防護設定」開啟即時資料夾與勒索誘餌護盾，並確認病毒碼已更新"
+                            .to_string(),
+                    ),
+                    remediation_en: Some(
+                        "Enable real-time and ransomware canary shields in Protection Settings and update signatures"
+                            .to_string(),
+                    ),
+                }
+            } else {
+                SecurityPostureCheck {
+                    id: "s8guard_shields".to_string(),
+                    status: "fail".to_string(),
+                    score: 0,
+                    max_score: 10,
+                    detail_zh: "Studio0808 Guard 即時護盾皆未開啟且尚未載入病毒碼".to_string(),
+                    detail_en:
+                        "Studio0808 Guard real-time shields are off and signature DB is missing"
+                            .to_string(),
+                    remediation_zh: Some(
+                        "請開啟即時防護與勒索誘餌，並點選「檢查病毒碼更新」".to_string(),
+                    ),
+                    remediation_en: Some(
+                        "Turn on real-time shields and update the signature database".to_string(),
+                    ),
+                }
+            }
+        };
+
+        #[cfg(windows)]
+        {
+            let res = tokio::task::spawn_blocking(move || {
+                let mut checks = s8guard_pal_win::evaluate_windows_posture_checks();
+                checks.push(s8_check);
+                let total_score: u8 = checks
+                    .iter()
+                    .map(|c| c.score)
+                    .fold(0u8, u8::saturating_add)
+                    .min(100);
+                let grade = s8guard_pal_win::posture_grade(total_score).to_string();
+                SecurityPostureReport {
+                    score: total_score,
+                    grade,
+                    checked_at: Utc::now(),
+                    checks,
+                }
+            })
+            .await;
+
+            match res {
+                Ok(report) => IpcResponse::SecurityPosture(report),
+                Err(err) => IpcResponse::Error {
+                    message: format!("security posture check failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let total_score = s8_check.score;
+            IpcResponse::SecurityPosture(SecurityPostureReport {
+                score: total_score,
+                grade: "D".to_string(),
+                checked_at: Utc::now(),
+                checks: vec![s8_check],
+            })
+        }
+    }
+
     async fn execute_startup_audit(self: &Arc<Self>) -> IpcResponse {
         #[cfg(windows)]
         {
@@ -2130,27 +2392,59 @@ fn default_platform() -> Arc<dyn PlatformSecurity> {
     Arc::new(s8guard_pal::StdTestPlatform::default())
 }
 
+/// Parses a plain-text IPv4 threat-intel blocklist (ignoring `#` comments and invalid lines).
+fn parse_ipv4_blocklist(text: &str) -> HashSet<Ipv4Addr> {
+    let mut set = HashSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Ok(ip) = trimmed.parse::<Ipv4Addr>() {
+            if !ip.is_private() && !ip.is_loopback() && !ip.is_unspecified() {
+                set.insert(ip);
+            }
+        }
+    }
+    set
+}
+
+/// Loads any previously cached C2 blocklist file from disk on daemon startup.
+fn load_cached_c2_blocklist(path: &std::path::Path) -> C2BlocklistCache {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return C2BlocklistCache::default();
+    };
+    if meta.len() > 512 * 1024 {
+        return C2BlocklistCache::default();
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return C2BlocklistCache::default();
+    };
+    let ips = parse_ipv4_blocklist(&text);
+    let updated_at = meta.modified().ok().map(DateTime::<Utc>::from);
+    C2BlocklistCache { ips, updated_at }
+}
+
 /// Parses a `SHA256SUMS.txt` manifest (`<64-hex>  <filename>`) and extracts the
 /// lowercase 64-character SHA-256 hex digest for `asset_name`.
+/// Handles filenames containing spaces (e.g. `Studio0808 Guard_1.7.0_x64-setup.exe`)
+/// matched against GitHub Release dot-normalized asset names (`Studio0808.Guard_1.7.0_x64-setup.exe`).
 fn parse_expected_sha256(sums_text: &str, asset_name: &str) -> Option<String> {
+    let normalized_target = asset_name.replace(' ', ".");
     for line in sums_text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let mut parts = trimmed.split_whitespace();
-        let Some(hex) = parts.next() else {
+        let Some((hex, rest)) = trimmed.split_once(char::is_whitespace) else {
             continue;
         };
-        let Some(raw_name) = parts.next() else {
-            continue;
-        };
-        let clean_name = raw_name.trim_start_matches('*');
-        let matches_asset = clean_name.eq_ignore_ascii_case(asset_name)
-            || clean_name
-                .rsplit(['/', '\\'])
-                .next()
-                .is_some_and(|base| base.eq_ignore_ascii_case(asset_name));
+        let clean_name = rest.trim_start().trim_start_matches('*');
+        let base_name = clean_name.rsplit(['/', '\\']).next().unwrap_or(clean_name);
+        let matches_asset = base_name.eq_ignore_ascii_case(asset_name)
+            || base_name
+                .replace(' ', ".")
+                .eq_ignore_ascii_case(&normalized_target);
         if matches_asset && hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Some(hex.to_ascii_lowercase());
         }
@@ -2229,11 +2523,15 @@ mod scheduled_scan_tests {
     fn parses_sha256sums_manifest_strictly() {
         let digest = "A".repeat(64);
         let sums = format!(
-            "{digest}  Studio0808.Guard_1.7.0_x64-setup.exe\n\
+            "{digest}  Studio0808 Guard_1.7.0_x64-setup.exe\n\
              0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *s8guard-cli.exe\n"
         );
         assert_eq!(
             parse_expected_sha256(&sums, "Studio0808.Guard_1.7.0_x64-setup.exe"),
+            Some("a".repeat(64))
+        );
+        assert_eq!(
+            parse_expected_sha256(&sums, "Studio0808 Guard_1.7.0_x64-setup.exe"),
             Some("a".repeat(64))
         );
         assert_eq!(parse_expected_sha256(&sums, "missing.exe"), None);

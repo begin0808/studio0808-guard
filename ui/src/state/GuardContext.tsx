@@ -38,9 +38,11 @@ import type {
   IpcEvent,
   LaunchInfo,
   MemoryScanSummary,
+  NetworkAuditSummary,
   QuarantineEntry,
   ScanSummary,
   ScanType,
+  SecurityPostureReport,
   StartupAuditItem,
   UiError,
 } from "../lib/types";
@@ -118,6 +120,10 @@ interface GuardState {
   auditingStartup: boolean;
   memoryScan: MemoryScanSummary | null;
   scanningMemory: boolean;
+  networkAudit: NetworkAuditSummary | null;
+  auditingNetwork: boolean;
+  postureReport: SecurityPostureReport | null;
+  auditingPosture: boolean;
   draggingFiles: boolean;
   launching: boolean;
   launchInfo: LaunchInfo | null;
@@ -152,6 +158,8 @@ interface GuardActions {
   checkAppUpdate: (silent?: boolean) => Promise<void>;
   downloadAndInstallAppUpdate: (version: string) => Promise<void>;
   runMemoryScan: () => Promise<void>;
+  runNetworkAudit: () => Promise<void>;
+  runPostureAudit: () => Promise<void>;
   pauseRealtime: (minutes: number) => Promise<void>;
   resumeRealtime: () => Promise<void>;
   openVirusTotal: (sha256: string) => Promise<void>;
@@ -242,6 +250,10 @@ export function GuardProvider({ children }: { children: ReactNode }) {
   const [auditingStartup, setAuditingStartup] = useState(false);
   const [memoryScan, setMemoryScan] = useState<MemoryScanSummary | null>(null);
   const [scanningMemory, setScanningMemory] = useState(false);
+  const [networkAudit, setNetworkAudit] = useState<NetworkAuditSummary | null>(null);
+  const [auditingNetwork, setAuditingNetwork] = useState(false);
+  const [postureReport, setPostureReport] = useState<SecurityPostureReport | null>(null);
+  const [auditingPosture, setAuditingPosture] = useState(false);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchInfo, setLaunchInfo] = useState<LaunchInfo | null>(null);
@@ -972,6 +984,32 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     }
   }, [scanningMemory, toast, toastError]);
 
+  const runNetworkAudit = useCallback(async () => {
+    if (auditingNetwork) return;
+    setAuditingNetwork(true);
+    try {
+      const summary = await api.auditNetworkConnections();
+      setNetworkAudit(summary);
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setAuditingNetwork(false);
+    }
+  }, [auditingNetwork, toastError]);
+
+  const runPostureAudit = useCallback(async () => {
+    if (auditingPosture) return;
+    setAuditingPosture(true);
+    try {
+      const report = await api.auditSecurityPosture();
+      setPostureReport(report);
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setAuditingPosture(false);
+    }
+  }, [auditingPosture, toastError]);
+
   const pauseRealtime = useCallback(
     async (minutes: number) => {
       try {
@@ -1115,7 +1153,7 @@ export function GuardProvider({ children }: { children: ReactNode }) {
         if (!target) return;
         const payload = {
           generatedAt: new Date().toISOString(),
-          appVersion: statusRef.current?.version ?? "1.7.0",
+          appVersion: statusRef.current?.version ?? "1.8.0",
           lang: langRef.current,
           status: statusRef.current,
           history: historyRef.current,
@@ -1324,6 +1362,10 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     auditingStartup,
     memoryScan,
     scanningMemory,
+    networkAudit,
+    auditingNetwork,
+    postureReport,
+    auditingPosture,
     draggingFiles,
     launching,
     launchInfo,
@@ -1358,6 +1400,8 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     checkAppUpdate,
     downloadAndInstallAppUpdate,
     runMemoryScan,
+    runNetworkAudit,
+    runPostureAudit,
     pauseRealtime,
     resumeRealtime,
     openVirusTotal,

@@ -378,6 +378,31 @@ const zh = {
   dragDropOverlayTitle: "放開檔案或資料夾即可立即掃描",
   dragDropOverlayDesc: "支援同時拖放多個檔案與資料夾進行深度防毒檢驗",
   openVirusTotal: "VirusTotal",
+
+  // Active Network C2 Audit & Windows Security Posture Score (v1.8.0)
+  netAuditTitle: "背景網路外連與 C2 木馬監控",
+  netAuditDesc:
+    "以純 Win32 API 即時盤點所有程序的對外 TCP 連線，並比對免費 abuse.ch Feodo Tracker 惡意 C2 IP 情資與 LOLBin／後門埠異常外連。",
+  netAuditRun: "立即盤點外連與 C2",
+  netAuditRunning: "盤點連線與情資中…",
+  netAuditEmpty: "點擊右側按鈕即可免驅動檢查目前所有背景程式的外連狀態。",
+  netAuditStats: "共 {total} 條外部連線（風險警示：{flagged} 筆）· 已載入 {intel} 筆 C2 情資 · {ms} ms",
+  netAuditClean: "目前沒有發現異常外連或命中 C2 黑名單的活動連線。",
+  netAuditNoActive: "目前無進行中的外部 TCP 連線。",
+  netRiskMalicious: "C2 惡意連線",
+  netRiskSuspicious: "可疑外連",
+  netRiskSafe: "正常",
+  postureTitle: "Windows 主機安全體檢評分（0–100 分）",
+  postureDesc:
+    "唯讀檢驗本機 UAC、Windows 防火牆、Defender、遠端桌面 (RDP/NLA)、SMBv1 勒索漏洞協定、SmartScreen 與本機即時護盾設定。",
+  postureRun: "開始安全體檢",
+  postureRunning: "體檢評估中…",
+  postureEmpty: "點擊右側按鈕即可產生 0–100 分主機安全健康報告與具體修復建議。",
+  postureScoreLabel: "安全評分",
+  postureGradeLabel: "等級 {grade}",
+  posturePass: "通過",
+  postureWarn: "待強化",
+  postureFail: "高風險",
 };
 
 export type Dict = typeof zh;
@@ -747,6 +772,31 @@ const en: Dict = {
   dragDropOverlayTitle: "Drop files or folders to scan immediately",
   dragDropOverlayDesc: "Supports dropping multiple files and folders for deep inspection",
   openVirusTotal: "VirusTotal",
+
+  // Active Network C2 Audit & Windows Security Posture Score (v1.8.0)
+  netAuditTitle: "Active Outbound Connections & C2 Monitor",
+  netAuditDesc:
+    "Inspects live per-process outbound TCP connections via read-only Win32 APIs against abuse.ch Feodo Tracker C2 threat intel and LOLBin/backdoor-port heuristics.",
+  netAuditRun: "Audit outbound traffic",
+  netAuditRunning: "Inspecting connections…",
+  netAuditEmpty: "Click to inspect active outbound process connections without firewall drivers.",
+  netAuditStats: "{total} external connection(s) ({flagged} flagged) · {intel} C2 intel IPs · {ms} ms",
+  netAuditClean: "No malicious C2 or suspicious LOLBin outbound connections detected.",
+  netAuditNoActive: "No active external TCP connections at this moment.",
+  netRiskMalicious: "C2 Malicious",
+  netRiskSuspicious: "Suspicious",
+  netRiskSafe: "Normal",
+  postureTitle: "Windows Security Posture Health Check (0–100)",
+  postureDesc:
+    "Read-only audit of UAC, Windows Firewall, Defender, RDP/NLA exposure, legacy SMBv1, SmartScreen, and Studio0808 Guard shields with remediation tips.",
+  postureRun: "Run health check",
+  postureRunning: "Evaluating…",
+  postureEmpty: "Click to calculate your 0–100 host security score and remediation checklist.",
+  postureScoreLabel: "Health Score",
+  postureGradeLabel: "Grade {grade}",
+  posturePass: "Pass",
+  postureWarn: "Warn",
+  postureFail: "High Risk",
 };
 
 export const DICTS = { "zh-TW": zh, en } as const;

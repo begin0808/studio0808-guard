@@ -83,6 +83,8 @@ pub fn run() -> ExitCode {
             commands::resume_frozen_process,
             commands::terminate_frozen_process,
             commands::audit_startup_items,
+            commands::audit_network_connections,
+            commands::audit_security_posture,
             commands::list_scan_history,
             commands::clear_scan_history,
             commands::prune_quarantine,

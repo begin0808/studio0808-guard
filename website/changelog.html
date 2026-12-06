@@ -522,7 +522,8 @@
       <h1 data-i18n="pageTitle">版本功能與更新說明</h1>
       <p class="subtitle" data-i18n="pageSub">完整紀錄 Studio0808 Guard 每個正式版本的新增功能、介面優化與安全修正，方便快速掌握歷代演進。</p>
       <div class="ver-jumps" aria-label="快速跳至版本">
-        <a class="ver-jump latest" href="#v1.7.0" data-i18n="jumpLatest">v1.7.0（最新）</a>
+        <a class="ver-jump latest" href="#v1.8.0" data-i18n="jumpLatest">v1.8.0（最新）</a>
+        <a class="ver-jump" href="#v1.7.0">v1.7.0</a>
         <a class="ver-jump" href="#v1.6.0">v1.6.0</a>
         <a class="ver-jump" href="#v1.5.0">v1.5.0</a>
         <a class="ver-jump" href="#v1.4.0">v1.4.0</a>
@@ -534,12 +535,53 @@
     </section>
 
     <section class="timeline" aria-label="歷代版本紀錄">
+      <!-- v1.8.0 -->
+      <article id="v1.8.0" class="release-card is-latest">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v1.8.0</span>
+            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
+            <span class="rel-date" data-i18n="date180">2026 年 12 月 6 日</span>
+            <div class="rel-headline" data-i18n="hl180">背景網路外連與 C2 木馬監控、Windows 安全體檢評分（0–100 分）、WinGet 官方清單與官網手冊全面更新</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v1.8.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.8.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span class="rel-dl-text" data-i18n="dl180">下載 v1.8.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c180_1t">背景網路外連與 C2 木馬監控（Active Connections + Feodo Tracker 免費情資）</strong><span data-i18n="c180_1d">：以純 Win32 GetExtendedTcpTable 免防火牆驅動即時盤點所有程序外連，自動比對免費 abuse.ch Feodo Tracker 殭屍網路 C2 IP 黑名單、系統腳本工具 (LOLBin) 外連與常見後門埠號，支援一鍵隔離可疑執行檔。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c180_2t">Windows 主機安全體檢評分（0–100 分與 A–D 安全等級）</strong><span data-i18n="c180_2d">：透過純唯讀登錄檔一鍵體檢 UAC、Windows 防火牆、Defender、遠端桌面 RDP/NLA、SMBv1 勒索漏洞協定、SmartScreen 與 Studio0808 Guard 護盾狀態，提供白話中英文修復建議。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c180_3t">Microsoft WinGet 官方套件庫清單與一鍵產生腳本</strong><span data-i18n="c180_3d">：新增符合 WinGet Schema 1.6.0 並通過 winget validate 驗證的套件清單與自動抓取 SHA-256 腳本，方便提交至官方 microsoft/winget-pkgs。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-imp" data-i18n="tagImp">優化</span>
+            <div class="change-body"><strong data-i18n="c180_4t">官網首頁與使用者操作手冊全面對齊最新版</strong><span data-i18n="c180_4d">：同步更新中英文官網首頁防線說明與完整操作手冊，涵蓋記憶體掃描、網路 C2 監控、安全體檢、自訂勒索資料夾、報告匯出與一鍵升級教學。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-fix" data-i18n="tagFix">修正</span>
+            <div class="change-body"><strong data-i18n="c180_5t">強化主程式自更新器 SHA256SUMS.txt 含空白檔名相容性</strong><span data-i18n="c180_5d">：同時相容含空白與點號正規化的安裝包檔名比對，確保線上驗證一鍵升級 100% 精準核對。</span></div>
+          </li>
+        </ul>
+      </article>
+
       <!-- v1.7.0 -->
-      <article id="v1.7.0" class="release-card is-latest">
+      <article id="v1.7.0" class="release-card">
         <div class="rel-header">
           <div class="rel-title-group">
             <span class="rel-ver">v1.7.0</span>
-            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
             <span class="rel-date" data-i18n="date170">2026 年 12 月 6 日</span>
             <div class="rel-headline" data-i18n="hl170">記憶體無檔 YARA-X 掃描、.7z/.lnk/NTFS ADS 深度解析、服務與瀏覽器擴充清查、一鍵 SHA-256 驗證升級與自訂勒索資料夾</div>
           </div>
@@ -886,11 +928,24 @@
         backHome: "Back to Homepage",
         pageTitle: "Release Notes & Changelog",
         pageSub: "Full history of new features, UI improvements, and security fixes across every official Studio0808 Guard release.",
-        jumpLatest: "v1.7.0 (Latest)",
+        jumpLatest: "v1.8.0 (Latest)",
         latestBadge: "Latest",
         tagNew: "New",
         tagImp: "Improved",
         tagFix: "Fixed",
+        date180: "Dec 6, 2026",
+        hl180: "Active Outbound C2 Network Monitor, Windows Security Posture Score (0-100), Official WinGet Manifests & Refreshed Docs",
+        dl180: "Download v1.8.0 Installer",
+        c180_1t: "Active Outbound Connections & C2 Monitor (Feodo Tracker Intel)",
+        c180_1d: ": Enumerates live per-process outbound TCP connections via read-only Win32 GetExtendedTcpTable (zero firewall drivers), matching against free abuse.ch Feodo Tracker C2 IPs, LOLBin internet access, and backdoor ports with one-click file quarantine.",
+        c180_2t: "Windows Security Posture Health Check (0-100 Score & Grade)",
+        c180_2d: ": Read-only audit of UAC, Windows Firewall, Defender, RDP/NLA exposure, legacy SMBv1, SmartScreen, and Studio0808 Guard shields with clear bilingual remediation steps.",
+        c180_3t: "Microsoft WinGet Official Package Manifests & Generator",
+        c180_3d: ": Added winget-validated Schema 1.6.0 manifests and a one-command SHA-256 generator script ready for submission to microsoft/winget-pkgs.",
+        c180_4t: "Homepage & User Manual Refreshed to v1.8.0",
+        c180_4d: ": Updated the bilingual official homepage and comprehensive User Manual to document memory scanning, network C2 monitoring, security posture scoring, custom canaries, reports, and self-updates.",
+        c180_5t: "Hardened Self-Updater SHA256SUMS.txt Filename Matching",
+        c180_5d: ": Handles both space-delimited and dot-normalized GitHub Release installer filenames cleanly during SHA-256 verification.",
         date170: "Dec 6, 2026",
         hl170: "Live Memory YARA-X Scan, .7z/.lnk/NTFS ADS Inspection, Services & Extension Audit, Verified Self-Updater & Custom Canaries",
         dl170: "Download v1.7.0 Installer",

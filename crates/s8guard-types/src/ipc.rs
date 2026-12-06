@@ -87,6 +87,55 @@ pub struct StartupAuditItem {
     pub scan_verdict: Option<ScanVerdict>,
 }
 
+/// Active outbound TCP connection owned by a running process, annotated with
+/// C2 threat-intel and LOLBin outbound risk assessment (`v1.8.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkConnectionItem {
+    pub pid: u32,
+    pub process_name: String,
+    pub image_path: Option<PathBuf>,
+    pub local_addr: String,
+    pub local_port: u16,
+    pub remote_addr: String,
+    pub remote_port: u16,
+    pub state: String,
+    pub risk_level: String,
+    pub risk_reason: Option<String>,
+}
+
+/// Summary returned by an on-demand active outbound network & C2 audit (`v1.8.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkAuditSummary {
+    pub total_connections: u32,
+    pub flagged_count: u32,
+    pub c2_intel_count: u32,
+    pub c2_intel_updated_at: Option<DateTime<Utc>>,
+    pub duration_ms: u64,
+    pub connections: Vec<NetworkConnectionItem>,
+}
+
+/// Single Windows host security posture check contributing to the 0–100 health score (`v1.8.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityPostureCheck {
+    pub id: String,
+    pub status: String,
+    pub score: u8,
+    pub max_score: u8,
+    pub detail_zh: String,
+    pub detail_en: String,
+    pub remediation_zh: Option<String>,
+    pub remediation_en: Option<String>,
+}
+
+/// Complete Windows host security posture assessment (0–100 score + letter grade, `v1.8.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityPostureReport {
+    pub score: u8,
+    pub grade: String,
+    pub checked_at: DateTime<Utc>,
+    pub checks: Vec<SecurityPostureCheck>,
+}
+
 /// Request sent from UI or CLI to `s8guard-daemon`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IpcRequest {
@@ -134,6 +183,8 @@ pub enum IpcRequest {
         quarantine_image: bool,
     },
     AuditStartupItems,
+    AuditNetworkConnections,
+    AuditSecurityPosture,
     ListScanHistory {
         limit: u32,
     },
@@ -198,6 +249,8 @@ pub enum IpcResponse {
     StartupAudit {
         items: Vec<StartupAuditItem>,
     },
+    NetworkAudit(NetworkAuditSummary),
+    SecurityPosture(SecurityPostureReport),
     ScanHistory {
         entries: Vec<ScanSummary>,
     },

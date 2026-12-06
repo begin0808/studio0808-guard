@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use s8guard_types::{
     AppConfig, DaemonStatus, FrozenProcessInfo, IpcRequest, IpcResponse, MemoryScanSummary,
-    QuarantineEntry, ScanSummary, ScanType, StartupAuditItem,
+    NetworkAuditSummary, QuarantineEntry, ScanSummary, ScanType, SecurityPostureReport,
+    StartupAuditItem,
 };
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -451,6 +452,41 @@ pub async fn audit_startup_items(
     match bridge.request(&app, IpcRequest::AuditStartupItems).await? {
         IpcResponse::StartupAudit { items } => Ok(items),
         other => Err(unexpected("StartupAudit", &other)),
+    }
+}
+
+/// Audits active outbound TCP connections against abuse.ch Feodo Tracker C2 IP
+/// threat intelligence and LOLBin/port heuristics (`v1.8.0`).
+#[tauri::command]
+pub async fn audit_network_connections(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<NetworkAuditSummary> {
+    match bridge
+        .isolated_request(
+            &app,
+            IpcRequest::AuditNetworkConnections,
+            std::time::Duration::from_secs(20),
+        )
+        .await?
+    {
+        IpcResponse::NetworkAudit(summary) => Ok(summary),
+        other => Err(unexpected("NetworkAudit", &other)),
+    }
+}
+
+/// Runs a read-only Windows host security posture assessment (0–100 score + grade, `v1.8.0`).
+#[tauri::command]
+pub async fn audit_security_posture(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<SecurityPostureReport> {
+    match bridge
+        .request(&app, IpcRequest::AuditSecurityPosture)
+        .await?
+    {
+        IpcResponse::SecurityPosture(report) => Ok(report),
+        other => Err(unexpected("SecurityPosture", &other)),
     }
 }
 

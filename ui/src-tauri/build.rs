@@ -29,6 +29,8 @@ const APP_COMMANDS: &[&str] = &[
     "resume_frozen_process",
     "terminate_frozen_process",
     "audit_startup_items",
+    "audit_network_connections",
+    "audit_security_posture",
     "list_scan_history",
     "clear_scan_history",
     "prune_quarantine",

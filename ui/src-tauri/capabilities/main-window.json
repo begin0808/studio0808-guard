@@ -31,6 +31,8 @@
     "allow-resume-frozen-process",
     "allow-terminate-frozen-process",
     "allow-audit-startup-items",
+    "allow-audit-network-connections",
+    "allow-audit-security-posture",
     "allow-list-scan-history",
     "allow-clear-scan-history",
     "allow-prune-quarantine",
