@@ -15,7 +15,7 @@ members = [
 exclude = ["ui/src-tauri"]
 
 [workspace.package]
-version = "1.9.0"
+version = "1.9.1"
 edition = "2021"
 license = "MPL-2.0"
 authors = ["Studio0808 Contributors"]
