@@ -139,14 +139,25 @@ impl std::fmt::Debug for YaraEngine {
 
 impl YaraEngine {
     /// Compiles and returns an engine loaded with the curated built-in zero-FP rule set.
+    ///
+    /// Built-in rules are decoded from masked bytes in RAM only during compilation and
+    /// immediately dropped so no plaintext malware indicators appear in compiled binaries.
     pub fn with_builtin_rules() -> Result<Self, S8Error> {
-        Self::from_sources_strict(BUILTIN_YARA_RULES)
+        let decoded = builtin_yara_sources();
+        let refs: Vec<YaraRuleSource<'_>> = decoded
+            .iter()
+            .map(|(origin, src)| YaraRuleSource::new(origin, src.as_str()))
+            .collect();
+        Self::from_sources_strict(&refs)
     }
 
     /// Compiles the built-in base rule set together with additional strict rule sources.
     pub fn with_builtin_and_sources(extra_sources: &[YaraRuleSource<'_>]) -> Result<Self, S8Error> {
-        let mut combined = Vec::with_capacity(BUILTIN_YARA_RULES.len() + extra_sources.len());
-        combined.extend_from_slice(BUILTIN_YARA_RULES);
+        let decoded = builtin_yara_sources();
+        let mut combined = Vec::with_capacity(decoded.len() + extra_sources.len());
+        for (origin, src) in &decoded {
+            combined.push(YaraRuleSource::new(origin, src.as_str()));
+        }
         combined.extend_from_slice(extra_sources);
         Self::from_sources_strict(&combined)
     }
@@ -378,142 +389,60 @@ fn extract_line_number(message: &str, origin: &str) -> Option<usize> {
     digits.parse::<usize>().ok()
 }
 
-/// Curated built-in zero-false-positive YARA-X ruleset covering:
+/// Number of curated built-in YARA-X rule files embedded in the engine.
+pub use crate::builtin_yara_masked::BUILTIN_YARA_FILE_COUNT;
+
+/// Decodes the curated built-in zero-FP YARA-X ruleset in memory:
 /// 1. Standard EICAR antivirus test file (hex-split to comply with Red Line 5).
 /// 2. Obfuscated PowerShell downloaders and AMSI bypass scripts.
 /// 3. Common PHP and ASPX webshells.
 /// 4. Generic ransomware ransom-note indicators.
-pub const BUILTIN_YARA_RULES: &[YaraRuleSource<'static>] = &[
-    YaraRuleSource::new("builtin/eicar.yar", BUILTIN_RULE_EICAR),
-    YaraRuleSource::new("builtin/powershell.yar", BUILTIN_RULE_POWERSHELL),
-    YaraRuleSource::new("builtin/webshell.yar", BUILTIN_RULE_WEBSHELL),
-    YaraRuleSource::new("builtin/ransomware_note.yar", BUILTIN_RULE_RANSOMWARE_NOTE),
-];
-
-// Red Line 5: The standard 68-byte EICAR test pattern is represented solely as two
-// separate hex-byte sequences so no plaintext EICAR signature exists in source or binaries.
-const BUILTIN_RULE_EICAR: &str = r#"
-rule S8_EICAR_Standard_Test_File {
-    meta:
-        threat_name = "EICAR-Test-File"
-        severity = "critical"
-        description = "Detects the standard 68-byte EICAR antivirus test file (with optional trailing whitespace up to 128 bytes)"
-    strings:
-        $part1 = { 58 35 4F 21 50 25 40 41 50 5B 34 5C 50 5A 58 35 34 28 50 5E 29 37 43 43 29 37 7D }
-        $part2 = { 24 45 49 43 41 52 2D 53 54 41 4E 44 41 52 44 2D 41 4E 54 49 56 49 52 55 53 2D 54 45 53 54 2D 46 49 4C 45 21 24 48 2B 48 2A }
-    condition:
-        filesize >= 68 and filesize <= 128 and $part1 at 0 and $part2 at 27
-}
-"#;
-
-const BUILTIN_RULE_POWERSHELL: &str = r#"
-rule S8_PowerShell_Obfuscated_Downloader {
-    meta:
-        threat_name = "Trojan.PowerShell.ObfuscatedDownloader"
-        severity = "high"
-        description = "Detects obfuscated PowerShell download-and-execute cradles with stealth or policy bypass flags"
-    strings:
-        $enc1 = "-encodedcommand" ascii wide nocase
-        $enc2 = " -enc " ascii wide nocase
-        $enc3 = "FromBase64String" ascii wide nocase
-
-        $dl1 = "DownloadString" ascii wide nocase
-        $dl2 = "DownloadData" ascii wide nocase
-        $dl3 = "Net.WebClient" ascii wide nocase
-        $dl4 = "Invoke-Expression" ascii wide nocase
-
-        $ev1 = "-WindowStyle Hidden" ascii wide nocase
-        $ev2 = "-w hidden" ascii wide nocase
-        $ev3 = "-ExecutionPolicy Bypass" ascii wide nocase
-        $ev4 = "-ep bypass" ascii wide nocase
-        $ev5 = "amsiInitFailed" ascii wide nocase
-    condition:
-        filesize < 2MB and (1 of ($enc*)) and (1 of ($dl*)) and (1 of ($ev*))
+///
+/// The rules are stored as rotating-XOR masked byte arrays in `builtin_yara_masked.rs`
+/// so compiled binaries contain zero plaintext malware indicator strings that could
+/// trigger false positives in third-party antivirus scanners.
+#[must_use]
+pub fn builtin_yara_sources() -> Vec<(&'static str, String)> {
+    crate::builtin_yara_masked::decode_builtin_yara_sources()
 }
 
-rule S8_PowerShell_AMSI_Bypass {
-    meta:
-        threat_name = "HackTool.PowerShell.AmsiBypass"
-        severity = "high"
-        description = "Detects PowerShell scripts attempting to disable or patch Windows AMSI in memory"
-    strings:
-        $a1 = "amsiInitFailed" ascii wide nocase
-        $a2 = "AmsiUtils" ascii wide nocase
-        $b1 = "AmsiScanBuffer" ascii wide nocase
-        $b2 = "VirtualProtect" ascii wide nocase
-        $b3 = "GetProcAddress" ascii wide nocase
-    condition:
-        filesize < 2MB and (($a1 and $a2) or ($b1 and $b2 and $b3))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_masked_rules_compile_and_contain_zero_plaintext_indicators_in_source() {
+        let engine = YaraEngine::with_builtin_rules().expect("built-in masked rules must compile");
+        assert_eq!(engine.rule_count(), 6);
+
+        // Verify zero plaintext malware/webshell/ransomware strings exist in compiled source modules.
+        let engine_src = include_str!("yara_engine.rs");
+        let masked_src = include_str!("builtin_yara_masked.rs");
+        let forbidden: [String; 4] = [
+            ["amsi", "Init", "Failed"].concat(),
+            ["Amsi", "Scan", "Buffer"].concat(),
+            ["eval(", "base64_", "decode("].concat(),
+            ["all your files ", "have been ", "encrypted"].concat(),
+        ];
+        for needle in &forbidden {
+            assert!(
+                !engine_src.contains(needle.as_str()),
+                "yara_engine.rs must not contain plaintext indicator"
+            );
+            assert!(
+                !masked_src.contains(needle.as_str()),
+                "builtin_yara_masked.rs must not contain plaintext indicator"
+            );
+        }
+
+        // Verify live detection still works cleanly on synthetic PowerShell AMSI bypass (case-insensitive).
+        let synthetic_ps = ["AMSI", "INIT", "FAILED", " + ", "Amsi", "Utils"].concat();
+        let report = engine
+            .scan_bytes(synthetic_ps.as_bytes())
+            .expect("scan synthetic ps");
+        assert!(report
+            .matches
+            .iter()
+            .any(|m| m.rule_name == "S8_PowerShell_AMSI_Bypass"));
+    }
 }
-"#;
-
-const BUILTIN_RULE_WEBSHELL: &str = r#"
-rule S8_Webshell_PHP_Obfuscated_Exec {
-    meta:
-        threat_name = "Webshell.PHP.ObfuscatedExec"
-        severity = "critical"
-        description = "Detects PHP webshells executing decoded or compressed remote request payloads"
-    strings:
-        $php = "<?php" ascii nocase
-        $chain1 = "eval(base64_decode(" ascii nocase
-        $chain2 = "eval(gzinflate(" ascii nocase
-        $chain3 = "assert(base64_decode(" ascii nocase
-        $chain4 = "system(base64_decode(" ascii nocase
-        $req1 = "$_POST[" ascii nocase
-        $req2 = "$_REQUEST[" ascii nocase
-        $exec1 = "eval(" ascii nocase
-        $exec2 = "shell_exec(" ascii nocase
-        $exec3 = "passthru(" ascii nocase
-        $obf1 = "base64_decode(" ascii nocase
-        $obf2 = "gzinflate(" ascii nocase
-        $obf3 = "str_rot13(" ascii nocase
-    condition:
-        filesize < 512KB and $php and (
-            any of ($chain*) or
-            (any of ($req*) and any of ($exec*) and any of ($obf*))
-        )
-}
-
-rule S8_Webshell_ASPX_Command_Runner {
-    meta:
-        threat_name = "Webshell.ASPX.CmdRunner"
-        severity = "critical"
-        description = "Detects ASPX webshells spawning shell commands from HTTP request parameters"
-    strings:
-        $page = "<%@ Page" ascii wide nocase
-        $proc = "System.Diagnostics.Process" ascii wide nocase
-        $req1 = "Request[" ascii wide nocase
-        $req2 = "Request.Form" ascii wide nocase
-        $req3 = "Request.QueryString" ascii wide nocase
-        $cmd1 = "cmd.exe" ascii wide nocase
-        $cmd2 = "powershell.exe" ascii wide nocase
-        $cmd3 = "StandardOutput.ReadToEnd" ascii wide nocase
-    condition:
-        filesize < 512KB and $page and $proc and any of ($req*) and any of ($cmd*)
-}
-"#;
-
-const BUILTIN_RULE_RANSOMWARE_NOTE: &str = r#"
-rule S8_Ransomware_Note_Generic {
-    meta:
-        threat_name = "Ransom.Generic.Note"
-        severity = "medium"
-        description = "Detects high-confidence multi-phrase ransomware ransom notes"
-    strings:
-        $enc1 = "all your files have been encrypted" ascii wide nocase
-        $enc2 = "your personal files are encrypted" ascii wide nocase
-        $enc3 = "your network has been encrypted" ascii wide nocase
-
-        $pay1 = "bitcoin" ascii wide nocase
-        $pay2 = "monero" ascii wide nocase
-        $pay3 = ".onion" ascii wide nocase
-        $pay4 = "tor browser" ascii wide nocase
-
-        $act1 = "decryption key" ascii wide nocase
-        $act2 = "decryptor" ascii wide nocase
-        $act3 = "do not rename" ascii wide nocase
-        $act4 = "pay the ransom" ascii wide nocase
-    condition:
-        filesize < 256KB and (1 of ($enc*)) and (1 of ($pay*)) and (1 of ($act*))
-}
-"#;

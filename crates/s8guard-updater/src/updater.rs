@@ -15,8 +15,8 @@ use ed25519_dalek::VerifyingKey;
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy as RedirectPolicy;
 use s8guard_core::{
-    decode_hex, encode_hex, ScanEngine, SignatureHashStore, YaraEngine, YaraRuleSource,
-    BUILTIN_YARA_RULES,
+    builtin_yara_sources, decode_hex, encode_hex, ScanEngine, SignatureHashStore, YaraEngine,
+    YaraRuleSource,
 };
 use s8guard_types::{AppConfig, S8Error};
 use serde::{Deserialize, Serialize};
@@ -512,10 +512,15 @@ fn compile_yara_sources(
     include_builtin: bool,
     bundle_sources: &[(String, String)],
 ) -> Result<(YaraEngine, Vec<String>), S8Error> {
-    let mut sources: Vec<YaraRuleSource<'_>> = Vec::new();
-    if include_builtin {
-        sources.extend_from_slice(BUILTIN_YARA_RULES);
-    }
+    let decoded_builtins = if include_builtin {
+        builtin_yara_sources()
+    } else {
+        Vec::new()
+    };
+    let mut sources: Vec<YaraRuleSource<'_>> = decoded_builtins
+        .iter()
+        .map(|(origin, src)| YaraRuleSource::new(origin, src.as_str()))
+        .collect();
     for (origin, src) in bundle_sources {
         sources.push(YaraRuleSource::new(origin.as_str(), src.as_str()));
     }

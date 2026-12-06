@@ -15,7 +15,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use s8guard_core::{YaraEngine, YaraRuleSource, BUILTIN_YARA_RULES};
+use s8guard_core::{builtin_yara_sources, YaraEngine, YaraRuleSource, BUILTIN_YARA_FILE_COUNT};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -66,7 +66,11 @@ fn merged_like_sig_pack(files: &[(String, String)]) -> String {
 }
 
 fn engine_builtin_plus_core(files: &[(String, String)]) -> YaraEngine {
-    let mut sources: Vec<YaraRuleSource<'_>> = BUILTIN_YARA_RULES.to_vec();
+    let decoded_builtins = builtin_yara_sources();
+    let mut sources: Vec<YaraRuleSource<'_>> = decoded_builtins
+        .iter()
+        .map(|(origin, src)| YaraRuleSource::new(origin, src.as_str()))
+        .collect();
     for (origin, src) in files {
         sources.push(YaraRuleSource::new(origin.as_str(), src.as_str()));
     }
@@ -169,7 +173,7 @@ fn build_unsigned_pe64(rdata: &[u8]) -> Vec<u8> {
 fn core_rules_compile_with_builtins_and_merged_like_sig_pack() {
     let files = load_core_rule_files();
     let combined = engine_builtin_plus_core(&files);
-    assert!(combined.rule_count() > BUILTIN_YARA_RULES.len());
+    assert!(combined.rule_count() > BUILTIN_YARA_FILE_COUNT);
 
     let core_only = core_only_engine(&files);
     assert!(

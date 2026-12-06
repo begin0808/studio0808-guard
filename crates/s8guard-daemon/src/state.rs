@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, Timelike, Utc};
 use s8guard_cloud::{CloudClientOptions, CloudReputationClient};
 use s8guard_core::{
-    decode_hex, hash_reader_counted, CleanFileCache, CloudReputationProvider, DirectoryScanOptions,
-    EngineSnapshot, QuarantineConfig, QuarantineVault, RestoreOptions, ScanEngine,
-    ScanHistoryStore, SignatureHashStore, YaraEngine, YaraRuleSource, BUILTIN_YARA_RULES,
+    builtin_yara_sources, decode_hex, hash_reader_counted, CleanFileCache, CloudReputationProvider,
+    DirectoryScanOptions, EngineSnapshot, QuarantineConfig, QuarantineVault, RestoreOptions,
+    ScanEngine, ScanHistoryStore, SignatureHashStore, YaraEngine, YaraRuleSource,
 };
 use s8guard_pal::PlatformSecurity;
 use s8guard_types::{
@@ -2568,7 +2568,11 @@ fn compile_initial_yara(extra_sources: &[(String, String)]) -> Result<YaraEngine
     if extra_sources.is_empty() {
         return YaraEngine::with_builtin_rules();
     }
-    let mut sources: Vec<YaraRuleSource<'_>> = BUILTIN_YARA_RULES.to_vec();
+    let decoded_builtins = builtin_yara_sources();
+    let mut sources: Vec<YaraRuleSource<'_>> = decoded_builtins
+        .iter()
+        .map(|(origin, src)| YaraRuleSource::new(origin, src.as_str()))
+        .collect();
     for (origin, src) in extra_sources {
         sources.push(YaraRuleSource::new(origin.as_str(), src.as_str()));
     }

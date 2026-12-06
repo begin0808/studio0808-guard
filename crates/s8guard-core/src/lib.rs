@@ -22,6 +22,7 @@
 //!   `CloudReputationProvider` hook.
 
 pub mod behavior_rules;
+mod builtin_yara_masked;
 pub mod cloud;
 pub mod document_inspect;
 pub mod hash_db;
@@ -79,6 +80,6 @@ pub use unpacker::{
     DEFAULT_RATIO_CHECK_MIN_BYTES, ZIP_LOCAL_HEADER_MAGIC,
 };
 pub use yara_engine::{
-    YaraCompileReport, YaraEngine, YaraMatch, YaraRuleSource, YaraScanReport, YaraSourceError,
-    BUILTIN_YARA_RULES, DEFAULT_YARA_SCAN_TIMEOUT,
+    builtin_yara_sources, YaraCompileReport, YaraEngine, YaraMatch, YaraRuleSource, YaraScanReport,
+    YaraSourceError, BUILTIN_YARA_FILE_COUNT, DEFAULT_YARA_SCAN_TIMEOUT,
 };
