@@ -522,7 +522,8 @@
       <h1 data-i18n="pageTitle">版本功能與更新說明</h1>
       <p class="subtitle" data-i18n="pageSub">完整紀錄 Studio0808 Guard 每個正式版本的新增功能、介面優化與安全修正，方便快速掌握歷代演進。</p>
       <div class="ver-jumps" aria-label="快速跳至版本">
-        <a class="ver-jump latest" href="#v1.6.0" data-i18n="jumpLatest">v1.6.0（最新）</a>
+        <a class="ver-jump latest" href="#v1.7.0" data-i18n="jumpLatest">v1.7.0（最新）</a>
+        <a class="ver-jump" href="#v1.6.0">v1.6.0</a>
         <a class="ver-jump" href="#v1.5.0">v1.5.0</a>
         <a class="ver-jump" href="#v1.4.0">v1.4.0</a>
         <a class="ver-jump" href="#v1.3.0">v1.3.0</a>
@@ -533,12 +534,57 @@
     </section>
 
     <section class="timeline" aria-label="歷代版本紀錄">
+      <!-- v1.7.0 -->
+      <article id="v1.7.0" class="release-card is-latest">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v1.7.0</span>
+            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
+            <span class="rel-date" data-i18n="date170">2026 年 12 月 6 日</span>
+            <div class="rel-headline" data-i18n="hl170">記憶體無檔 YARA-X 掃描、.7z/.lnk/NTFS ADS 深度解析、服務與瀏覽器擴充清查、一鍵 SHA-256 驗證升級與自訂勒索資料夾</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v1.7.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.7.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span class="rel-dl-text" data-i18n="dl170">下載 v1.7.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c170_1t">執行中程序記憶體無檔掃描（Live Process Memory YARA-X）</strong><span data-i18n="c170_1d">：以純 Win32 唯讀 API 掃描使用者程序的私有可執行記憶體區段，免驅動即可抓出反射式 DLL 注入、Cobalt Strike / Mimikatz 與 AMSI/ETW 繞過載荷。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c170_2t">.7z 純記憶體防炸彈解包 ＋ .lnk 捷徑二進位解析 ＋ NTFS ADS 隱藏資料流掃描</strong><span data-i18n="c170_2d">：全面補強釣魚附件偵測鏈，直接剖析 .7z 壓縮檔、.lnk 隱藏指令與遠端 UNC 誘餌，並透過 FindFirstStreamW 檢查藏在 NTFS 附加資料流中的可執行檔。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c170_3t">進階 Windows 持久化清查（自動啟動服務／IFEO／Winlogon／瀏覽器擴充功能）</strong><span data-i18n="c170_3d">：將原有開機啟動項清查擴展至非系統自動啟動服務、IFEO Debugger 映像劫持、Winlogon Shell/Userinit 竄改與 Chrome / Edge / Brave 高風險權限擴充功能。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c170_4t">主程式一鍵 SHA-256 驗證自動升級器（App Self-Updater）</strong><span data-i18n="c170_4d">：偵測到新版時可於「更新病毒碼」一鍵背景下載官方安裝包並逐位元組核對 SHA256SUMS.txt，通過驗證後自動啟動原地升級精靈（離線模式嚴格封鎖）。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c170_5t">自訂勒索防護資料夾（最多 32 個）</strong><span data-i18n="c170_5d">：除系統預設桌面、文件與圖片外，使用者可於「防護設定」自由新增或移除額外重要資料夾，勒索誘餌護盾會即時熱重載佈署監控。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-imp" data-i18n="tagImp">優化</span>
+            <div class="change-body"><strong data-i18n="c170_6t">系統匣暫停防護（15 分鐘／1 小時自動恢復）＋ 主視窗拖放掃描 ＋ VirusTotal 雜湊查詢</strong><span data-i18n="c170_6d">：系統匣新增琥珀色暫停盾牌與快捷暫停／勿擾切換；支援直接將多個檔案或資料夾拖曳進視窗掃描；威脅與隔離清單新增一鍵以 SHA-256 開啟 VirusTotal 查詢頁（絕不上傳檔案）。</span></div>
+          </li>
+        </ul>
+      </article>
+
       <!-- v1.6.0 -->
-      <article id="v1.6.0" class="release-card is-latest">
+      <article id="v1.6.0" class="release-card">
         <div class="rel-header">
           <div class="rel-title-group">
             <span class="rel-ver">v1.6.0</span>
-            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
             <span class="rel-date" data-i18n="date160">2026 年 12 月 6 日</span>
             <div class="rel-headline" data-i18n="hl160">掃描歷史持久化與報告匯出、筆電省電／全螢幕免打擾、設定備份、.tar.gz 防炸彈解包與隔離自動清理</div>
           </div>
@@ -840,11 +886,26 @@
         backHome: "Back to Homepage",
         pageTitle: "Release Notes & Changelog",
         pageSub: "Full history of new features, UI improvements, and security fixes across every official Studio0808 Guard release.",
-        jumpLatest: "v1.6.0 (Latest)",
+        jumpLatest: "v1.7.0 (Latest)",
         latestBadge: "Latest",
         tagNew: "New",
         tagImp: "Improved",
         tagFix: "Fixed",
+        date170: "Dec 6, 2026",
+        hl170: "Live Memory YARA-X Scan, .7z/.lnk/NTFS ADS Inspection, Services & Extension Audit, Verified Self-Updater & Custom Canaries",
+        dl170: "Download v1.7.0 Installer",
+        c170_1t: "Live Process Memory Fileless YARA-X Scanner",
+        c170_1d: ": Scans private executable memory regions of running user-space processes via read-only Win32 APIs to catch reflective DLL loaders, Cobalt Strike/Mimikatz artifacts, and AMSI/ETW patches without kernel drivers.",
+        c170_2t: ".7z Pure-Memory Anti-Bomb Unpacking + .lnk Parser + NTFS ADS Inspection",
+        c170_2d: ": Expands phishing coverage with pure-Rust 7-Zip extraction, MS-SHLLINK binary shortcut analysis (PowerShell/mshta/WebDAV UNC), and NTFS Alternate Data Stream scanning via FindFirstStreamW.",
+        c170_3t: "Extended Persistence Audit (Services / IFEO / Winlogon / Browser Extensions)",
+        c170_3d: ": Extends the read-only persistence audit to cover auto-start non-OS Windows services, IFEO Debugger hijacks, Winlogon Shell/Userinit tampering, and high-risk Chrome/Edge/Brave extensions.",
+        c170_4t: "One-Click SHA-256 Verified App Self-Updater",
+        c170_4d: ": Downloads official GitHub Release installers in the background, verifies exact SHA-256 against SHA256SUMS.txt, and launches the verified setup wizard in-place (strictly blocked in offline mode).",
+        c170_5t: "Custom Ransomware-Protected Folders (Up to 32)",
+        c170_5d: ": Add or remove custom user folders in Protection Settings to hot-reload live ransomware canary decoys beyond Desktop, Documents, and Pictures.",
+        c170_6t: "Tray Pause (15m/1h Auto-Resume), Drag-and-Drop Scanning & VirusTotal Hash Lookup",
+        c170_6d: ": Added amber Paused tray shield and quick pause/DND menu actions, native multi-file/folder drag-and-drop onto the main window, and one-click SHA-256 VirusTotal web lookups (zero file uploads).",
         date160: "Dec 6, 2026",
         hl160: "Durable Scan History & Report Export, Battery/Fullscreen DND, Config Backup, .tar.gz Unpacking & Vault Retention",
         dl160: "Download v1.6.0 Installer",

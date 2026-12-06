@@ -43,9 +43,10 @@ pub use behavior_rules::{
 
 pub use cloud::cloud_verdict_to_scan_verdict;
 pub use document_inspect::{
-    inspect_gzip_bytes, inspect_iso9660_bytes, inspect_ole2_macro_bytes, inspect_ooxml_member,
-    inspect_pdf_bytes, inspect_tar_bytes, is_gzip_magic, is_iso9660_magic, is_ole2_magic,
-    is_pdf_magic, is_tar_magic, OLE2_MAGIC,
+    inspect_7z_bytes, inspect_gzip_bytes, inspect_iso9660_bytes, inspect_lnk_bytes,
+    inspect_ole2_macro_bytes, inspect_ooxml_member, inspect_pdf_bytes, inspect_tar_bytes,
+    is_7z_magic, is_gzip_magic, is_iso9660_magic, is_lnk_magic, is_ole2_magic, is_pdf_magic,
+    is_tar_magic, LNK_MAGIC, OLE2_MAGIC, SEVENZ_MAGIC,
 };
 pub use hash_db::{
     decode_hex, encode_hex, hash_bytes, hash_reader, hash_reader_counted,

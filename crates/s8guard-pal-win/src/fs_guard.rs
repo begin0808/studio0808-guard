@@ -28,20 +28,23 @@ use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Component, Path, PathBuf};
 
+use s8guard_pal::AlternateDataStream;
 use s8guard_types::S8Error;
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_CANT_ACCESS_FILE, ERROR_CANT_RESOLVE_FILENAME,
+    ERROR_ACCESS_DENIED, ERROR_CANT_ACCESS_FILE, ERROR_CANT_RESOLVE_FILENAME, ERROR_HANDLE_EOF,
     ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_LOCK_VIOLATION, ERROR_NOT_SUPPORTED,
-    ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE,
+    ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx, SetFileInformationByHandle,
-    CREATE_NEW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
+    FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx, FindClose, FindFirstStreamW,
+    FindNextStreamW, FindStreamInfoStandard, SetFileInformationByHandle, CREATE_NEW, DELETE,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
     FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN, FILE_READ_ATTRIBUTES,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING,
+    WIN32_FIND_STREAM_DATA,
 };
 
 use crate::win_util::{
@@ -431,4 +434,159 @@ pub(crate) fn resolve_final_path(path: &Path) -> Result<PathBuf, S8Error> {
     )?;
     let units = normalize_for_compare(&final_path(&handle)?);
     Ok(PathBuf::from(std::ffi::OsString::from_wide(&units)))
+}
+
+struct FindStreamGuard(windows_sys::Win32::Foundation::HANDLE);
+
+impl Drop for FindStreamGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+            // SAFETY: `self.0` was returned by `FindFirstStreamW` and is owned solely by this guard.
+            unsafe {
+                FindClose(self.0);
+            }
+        }
+    }
+}
+
+/// Enumerates non-default NTFS Alternate Data Streams attached to `path` (`v1.7.0`).
+///
+/// Rejects reparse points before enumeration and gracefully returns an empty vector
+/// on non-NTFS filesystems (FAT32 / exFAT).
+pub(crate) fn list_alternate_data_streams(
+    path: &Path,
+) -> Result<Vec<AlternateDataStream>, S8Error> {
+    let abs = absolute_path(path)?;
+    ensure_no_reparse_components(&abs)?;
+    let wide = WidePath::verbatim(&abs)?;
+
+    let mut data: WIN32_FIND_STREAM_DATA =
+        // SAFETY: `WIN32_FIND_STREAM_DATA` is a plain C POD struct where all-zero is valid.
+        unsafe { std::mem::zeroed() };
+
+    // SAFETY: `wide.as_ptr()` is a NUL-terminated UTF-16 path; `data` is a writable POD buffer.
+    let handle = unsafe {
+        FindFirstStreamW(
+            wide.as_ptr(),
+            FindStreamInfoStandard,
+            (&mut data as *mut WIN32_FIND_STREAM_DATA).cast(),
+            0,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        let code = io::Error::last_os_error()
+            .raw_os_error()
+            .and_then(|c| u32::try_from(c).ok());
+        if matches!(
+            code,
+            Some(
+                ERROR_HANDLE_EOF
+                    | ERROR_INVALID_PARAMETER
+                    | ERROR_NOT_SUPPORTED
+                    | ERROR_INVALID_FUNCTION
+            )
+        ) {
+            return Ok(Vec::new());
+        }
+        return Ok(Vec::new());
+    }
+    let guard = FindStreamGuard(handle);
+
+    let mut streams = Vec::new();
+    const MAX_STREAMS: usize = 32;
+    loop {
+        if streams.len() >= MAX_STREAMS {
+            break;
+        }
+        let nul_pos = data
+            .cStreamName
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(data.cStreamName.len());
+        if let Some(slice) = data.cStreamName.get(..nul_pos) {
+            let raw_name = std::ffi::OsString::from_wide(slice)
+                .to_string_lossy()
+                .into_owned();
+            if let Some(clean_name) = normalize_ads_stream_name(&raw_name) {
+                let size_bytes = u64::try_from(data.StreamSize).unwrap_or(0);
+                let mut stream_path = abs.as_os_str().to_os_string();
+                stream_path.push(":");
+                stream_path.push(&clean_name);
+                streams.push(AlternateDataStream {
+                    name: clean_name,
+                    stream_path: PathBuf::from(stream_path),
+                    size_bytes,
+                });
+            }
+        }
+
+        // SAFETY: `guard.0` is an open stream-find handle and `data` is a writable POD buffer.
+        let more =
+            unsafe { FindNextStreamW(guard.0, (&mut data as *mut WIN32_FIND_STREAM_DATA).cast()) };
+        if more == 0 {
+            break;
+        }
+    }
+
+    Ok(streams)
+}
+
+/// Safely reads up to `max_bytes` from an NTFS Alternate Data Stream attached to `path`
+/// after verifying `path` has no reparse points and pinning the opened handle back to `path`.
+pub(crate) fn read_alternate_data_stream(
+    path: &Path,
+    stream_name: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, S8Error> {
+    if stream_name.is_empty() || stream_name.contains([':', '\\', '/', '\0']) || max_bytes == 0 {
+        return Err(S8Error::Platform("invalid ADS stream name".to_string()));
+    }
+    let abs = absolute_path(path)?;
+    ensure_no_reparse_components(&abs)?;
+
+    let mut combined = abs.as_os_str().to_os_string();
+    combined.push(":");
+    combined.push(stream_name);
+    let stream_path = PathBuf::from(combined);
+    let wide = WidePath::verbatim(&stream_path)?;
+
+    let handle = create_file(
+        &wide,
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN,
+    )
+    .map_err(|err| map_open_error(err, &abs, path))?;
+
+    let info = handle_information(&handle)?;
+    if is_reparse(info.dwFileAttributes) || is_directory(info.dwFileAttributes) {
+        return Err(blocked(path));
+    }
+    verify_handle_path(&handle, &abs, path)?;
+
+    let file = File::from(handle);
+    let mut buf = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if (buf.len() as u64) > max_bytes {
+        buf.truncate(usize::try_from(max_bytes).unwrap_or(0));
+    }
+    Ok(buf)
+}
+
+fn normalize_ads_stream_name(raw: &str) -> Option<String> {
+    // Default unnamed data stream is `::$DATA`.
+    if raw.eq_ignore_ascii_case("::$DATA") {
+        return None;
+    }
+    let trimmed = raw.strip_prefix(':')?;
+    let name = trimmed
+        .strip_suffix(":$DATA")
+        .or_else(|| trimmed.strip_suffix(":$data"))
+        .unwrap_or(trimmed);
+    if name.is_empty() || name.contains([':', '\\', '/', '\0']) {
+        return None;
+    }
+    Some(name.to_string())
 }

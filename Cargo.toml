@@ -15,7 +15,7 @@ members = [
 exclude = ["ui/src-tauri"]
 
 [workspace.package]
-version = "1.6.0"
+version = "1.7.0"
 edition = "2021"
 license = "MPL-2.0"
 authors = ["Studio0808 Contributors"]
@@ -33,6 +33,7 @@ chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 ed25519-dalek = { version = "3", features = ["rand_core", "zeroize"] }
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["deflate", "compress"] }
 goblin = { version = "0.9", default-features = false, features = ["pe32", "pe64", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }

@@ -8,8 +8,8 @@
 use std::sync::{Arc, Mutex};
 
 use s8guard_types::{
-    AppConfig, DaemonStatus, FrozenProcessInfo, IpcRequest, IpcResponse, QuarantineEntry,
-    ScanSummary, ScanType, StartupAuditItem,
+    AppConfig, DaemonStatus, FrozenProcessInfo, IpcRequest, IpcResponse, MemoryScanSummary,
+    QuarantineEntry, ScanSummary, ScanType, StartupAuditItem,
 };
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -87,6 +87,15 @@ impl LauncherState {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AppUpdateDownloadOutcome {
+    pub version: String,
+    pub installer_path: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateOutcome {
     pub updated: bool,
     pub current_db_version: u64,
@@ -139,6 +148,13 @@ pub async fn get_status(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<D
     match bridge.request(&app, IpcRequest::GetStatus).await? {
         IpcResponse::Status(status) => {
             crate::tray::update_fullscreen_busy(status.host_fullscreen_busy);
+            if status.active_scan_jobs > 0 {
+                crate::tray::set_tray_state(&app, crate::tray::TrayVisualState::Scanning);
+            } else if status.realtime_paused_until.is_some() {
+                crate::tray::set_tray_state(&app, crate::tray::TrayVisualState::Paused);
+            } else {
+                crate::tray::set_tray_state(&app, crate::tray::TrayVisualState::Protected);
+            }
             Ok(status)
         }
         other => Err(unexpected("Status", &other)),
@@ -584,6 +600,142 @@ pub fn open_release_url(url: String) -> UiResult<()> {
     {
         std::process::Command::new("explorer.exe")
             .arg(trimmed)
+            .spawn()
+            .map_err(|err| UiError::Launch(format!("failed to open browser: {err}")))?;
+    }
+    Ok(())
+}
+
+/// Runs an on-demand read-only YARA-X scan over live user-space process memory (`v1.7.0`).
+#[tauri::command]
+pub async fn scan_process_memory(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<MemoryScanSummary> {
+    match bridge
+        .isolated_request(
+            &app,
+            IpcRequest::ScanProcessMemory,
+            std::time::Duration::from_secs(90),
+        )
+        .await?
+    {
+        IpcResponse::ProcessMemoryScan(summary) => Ok(summary),
+        other => Err(unexpected("ProcessMemoryScan", &other)),
+    }
+}
+
+/// Temporarily pauses the real-time hot-folder shield for `minutes` (1..=240) with
+/// automatic resume when the timer expires (`v1.7.0`).
+#[tauri::command]
+pub async fn pause_realtime(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    minutes: u32,
+) -> UiResult<()> {
+    let mins = minutes.clamp(1, 240);
+    match bridge
+        .request(&app, IpcRequest::PauseRealtime { minutes: mins })
+        .await?
+    {
+        IpcResponse::Ack => {
+            crate::tray::set_tray_state(&app, crate::tray::TrayVisualState::Paused);
+            Ok(())
+        }
+        other => Err(unexpected("Ack", &other)),
+    }
+}
+
+/// Immediately resumes the real-time hot-folder shield (`v1.7.0`).
+#[tauri::command]
+pub async fn resume_realtime(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<()> {
+    match bridge.request(&app, IpcRequest::ResumeRealtime).await? {
+        IpcResponse::Ack => {
+            crate::tray::set_tray_state(&app, crate::tray::TrayVisualState::Protected);
+            Ok(())
+        }
+        other => Err(unexpected("Ack", &other)),
+    }
+}
+
+/// Downloads the official GitHub Release installer through `s8guard-daemon`, verifies
+/// its SHA-256 against `SHA256SUMS.txt`, and launches the verified setup wizard (`v1.7.0`).
+#[tauri::command]
+pub async fn download_and_launch_app_update(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    version: String,
+) -> UiResult<AppUpdateDownloadOutcome> {
+    let clean = version.trim().trim_start_matches('v').to_string();
+    if clean.is_empty()
+        || clean.len() > 24
+        || !clean.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    {
+        return Err(UiError::InvalidInput(
+            "invalid release version string".to_string(),
+        ));
+    }
+
+    match bridge
+        .isolated_request(
+            &app,
+            IpcRequest::DownloadAppUpdate { version: clean },
+            std::time::Duration::from_secs(180),
+        )
+        .await?
+    {
+        IpcResponse::AppUpdateDownloaded {
+            version,
+            installer_path,
+            sha256,
+            size_bytes,
+        } => {
+            let file_name = installer_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            if !installer_path.is_file()
+                || !file_name.starts_with("Studio0808.Guard_")
+                || !file_name.ends_with("_x64-setup.exe")
+            {
+                return Err(UiError::Protocol(
+                    "verified installer path failed safety validation".to_string(),
+                ));
+            }
+            #[cfg(windows)]
+            {
+                std::process::Command::new(&installer_path)
+                    .spawn()
+                    .map_err(|err| {
+                        UiError::Launch(format!("failed to launch verified installer: {err}"))
+                    })?;
+            }
+            Ok(AppUpdateDownloadOutcome {
+                version,
+                installer_path: installer_path.display().to_string(),
+                sha256,
+                size_bytes,
+            })
+        }
+        other => Err(unexpected("AppUpdateDownloaded", &other)),
+    }
+}
+
+/// Opens the VirusTotal file reputation page for a strictly validated 64-hex SHA-256
+/// digest in the user's browser (zero file upload, `v1.7.0`).
+#[tauri::command]
+pub fn open_virustotal_hash(sha256: String) -> UiResult<()> {
+    let clean = sha256.trim().to_ascii_lowercase();
+    if clean.len() != 64 || !clean.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(UiError::InvalidInput(
+            "SHA-256 must be exactly 64 hexadecimal characters".to_string(),
+        ));
+    }
+    let url = format!("https://www.virustotal.com/gui/file/{clean}");
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&url)
             .spawn()
             .map_err(|err| UiError::Launch(format!("failed to open browser: {err}")))?;
     }

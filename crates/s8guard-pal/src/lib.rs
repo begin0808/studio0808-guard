@@ -23,6 +23,17 @@ pub enum SignatureTrust {
     InvalidOrRevoked { reason: String },
 }
 
+/// Metadata for a non-default NTFS Alternate Data Stream (ADS) attached to a file (`v1.7.0`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlternateDataStream {
+    /// Stream name without leading/trailing colons (e.g. `payload.exe` or `Zone.Identifier`).
+    pub name: String,
+    /// Full Win32 stream path suitable for read-only opening (`C:\path\file.pdf:payload.exe`).
+    pub stream_path: PathBuf,
+    /// Size of the alternate stream in bytes.
+    pub size_bytes: u64,
+}
+
 /// Platform-specific security operations required by the scanning, quarantine,
 /// and active defense engines.
 pub trait PlatformSecurity: Send + Sync {
@@ -51,6 +62,27 @@ pub trait PlatformSecurity: Send + Sync {
 
     /// Terminates a confirmed malicious process.
     fn terminate_process(&self, pid: u32) -> Result<(), S8Error>;
+
+    /// Lists non-default Alternate Data Streams (NTFS ADS) attached to `path` (`v1.7.0`).
+    ///
+    /// Non-Windows platforms and test stubs return an empty list by default.
+    fn list_alternate_data_streams(
+        &self,
+        _path: &Path,
+    ) -> Result<Vec<AlternateDataStream>, S8Error> {
+        Ok(Vec::new())
+    }
+
+    /// Safely reads up to `max_bytes` from a named Alternate Data Stream attached to `path`
+    /// after verifying `path` contains no reparse points (`v1.7.0`).
+    fn read_alternate_data_stream(
+        &self,
+        _path: &Path,
+        _stream_name: &str,
+        _max_bytes: u64,
+    ) -> Result<Vec<u8>, S8Error> {
+        Ok(Vec::new())
+    }
 }
 
 /// Pure standard-library implementation of [`PlatformSecurity`] intended for

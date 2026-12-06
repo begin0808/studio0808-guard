@@ -65,7 +65,35 @@ export interface DaemonStatus {
   usb_shield_active?: boolean;
   host_on_battery?: boolean;
   host_fullscreen_busy?: boolean;
+  realtime_paused_until?: string | null;
   uptime_seconds: number;
+}
+
+export interface MemoryScanFinding {
+  pid: number;
+  process_name: string;
+  image_path: string | null;
+  region_base: number;
+  region_size: number;
+  threat_name: string;
+  severity: ThreatSeverity;
+  rule_name: string;
+}
+
+export interface MemoryScanSummary {
+  scanned_processes: number;
+  skipped_processes: number;
+  scanned_regions: number;
+  scanned_bytes: number;
+  duration_ms: number;
+  findings: MemoryScanFinding[];
+}
+
+export interface AppUpdateDownloadOutcome {
+  version: string;
+  installerPath: string;
+  sha256: string;
+  sizeBytes: number;
 }
 
 export interface AppConfig {
@@ -79,6 +107,7 @@ export interface AppConfig {
   canary_shield_enabled: boolean;
   usb_shield_enabled?: boolean;
   excluded_paths?: string[];
+  custom_canary_paths?: string[];
   scheduled_scan_enabled?: boolean;
   scheduled_scan_interval_days?: number;
   scheduled_scan_hour?: number;
@@ -96,6 +125,7 @@ export const CONFIG_LIMITS = {
   maxArchiveDepth: 5,
   maxArchiveExtractMb: 512,
   maxExcludedPaths: 64,
+  maxCustomCanaryPaths: 32,
   maxQuarantineDays: 3650,
   maxQuarantineSizeMb: 65536,
 } as const;

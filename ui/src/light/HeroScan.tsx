@@ -4,7 +4,7 @@
 // shortcut buttons at its lower right.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BarChart3, ChevronDown, FolderSearch, HardDrive, Settings2, Square, Zap } from "lucide-react";
+import { BarChart3, ChevronDown, Cpu, FolderSearch, HardDrive, Settings2, Square, Zap } from "lucide-react";
 import { useGuard } from "../state/GuardContext";
 
 const R = 98;
@@ -196,6 +196,17 @@ export function HeroScan({ onOpenSettings, onOpenReports }: { onOpenSettings: ()
           >
             {t("scanCustomFiles")}
           </button>
+          <div className="my-1 border-t border-slate-100" />
+          <MenuItem
+            icon={<Cpu size={18} />}
+            title={g.scanningMemory ? t("memoryScanRunning") : t("memoryScanRun")}
+            desc={t("memoryScanMenuDesc")}
+            onClick={() => {
+              setMenu(false);
+              onOpenReports();
+              void g.runMemoryScan();
+            }}
+          />
         </div>
       )}
     </div>

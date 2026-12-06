@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::path::Path;
 
-use s8guard_pal::{PlatformSecurity, SignatureTrust};
+use s8guard_pal::{AlternateDataStream, PlatformSecurity, SignatureTrust};
 use s8guard_types::S8Error;
 use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 
@@ -144,6 +144,22 @@ impl PlatformSecurity for WindowsPlatform {
 
     fn terminate_process(&self, pid: u32) -> Result<(), S8Error> {
         process::terminate_process(pid)
+    }
+
+    fn list_alternate_data_streams(
+        &self,
+        path: &Path,
+    ) -> Result<Vec<AlternateDataStream>, S8Error> {
+        fs_guard::list_alternate_data_streams(path)
+    }
+
+    fn read_alternate_data_stream(
+        &self,
+        path: &Path,
+        stream_name: &str,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, S8Error> {
+        fs_guard::read_alternate_data_stream(path, stream_name, max_bytes)
     }
 }
 

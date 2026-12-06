@@ -310,9 +310,9 @@ const zh = {
   frozenTerminatedToast: "已強制終止程序 PID {pid}",
   frozenTerminatedQuarantinedToast: "已終止程序 PID {pid} 並將執行檔加密隔離",
   frozenResumedToast: "已恢復程序 PID {pid} 繼續執行",
-  startupAuditTitle: "開機啟動項與排程清查",
+  startupAuditTitle: "開機啟動項、服務與瀏覽器擴充清查",
   startupAuditDesc:
-    "唯讀清查 Windows 登錄檔 Run / RunOnce、啟動資料夾與第三方排程工作，同步掃描啟動執行檔與可疑隱蔽指令。",
+    "唯讀清查 Windows Run/RunOnce、啟動資料夾、排程工作、非系統服務、IFEO 映像劫持、Winlogon 與 Chrome/Edge/Brave 高風險擴充功能。",
   startupAuditRun: "立即清查開機啟動項",
   startupAuditRunning: "清查與掃描中…",
   startupAuditEmpty: "尚未執行清查，點擊右上角按鈕立即檢查所有開機自動啟動項目。",
@@ -346,6 +346,38 @@ const zh = {
   exportSuccessToast: "安全報告已儲存至 {path}",
   clearHistory: "清除紀錄",
   historyClearedToast: "已清除本機掃描歷史紀錄",
+
+  // Memory YARA scan, Self-Updater, Custom Canaries, Realtime Pause, Drag-Drop & VT (v1.7.0)
+  memoryScanTitle: "執行中程序記憶體無檔掃描（YARA-X）",
+  memoryScanDesc:
+    "透過純 Win32 唯讀 API 掃描執行中程序的私有可執行記憶體區段，免驅動即可偵測無檔載入器、反射式 DLL 注入與記憶體解殼威脅。",
+  memoryScanRun: "立即掃描程序記憶體",
+  memoryScanRunning: "掃描記憶體中…",
+  memoryScanMenuDesc: "掃描執行中程序記憶體區段，抓出無檔與反射注入威脅",
+  memoryScanEmpty: "尚未執行記憶體掃描；點擊按鈕可於數秒內完成唯讀記憶體安全檢驗。",
+  memoryScanStats: "已掃描 {procs} 個程序（略過受保護 {skipped} 個）· {regions} 個區段 · {bytes} · 耗時 {ms} ms",
+  memoryScanClean: "未在執行中程序記憶體發現已知無檔威脅特徵。",
+  memoryScanHits: "發現 {n} 個可疑記憶體特徵！請立即檢視對應程序與檔案路徑。",
+  appUpdateAutoInstall: "一鍵驗證下載並升級",
+  appUpdateDownloading: "下載並驗證 SHA-256 中…",
+  appUpdateLaunchedToast: "已完成 SHA-256 驗證並啟動 v{ver} 安裝精靈",
+  canaryFoldersTitle: "自訂勒索防護受保護資料夾",
+  canaryFoldersDesc:
+    "除系統預設桌面、文件與圖片外，可額外指定最多 32 個重要資料夾佈署勒索誘餌監控（如工作資料碟或相片備份）。",
+  canaryFoldersEmpty: "目前僅保護預設資料夾（桌面、文件、圖片）；可點擊新增其他資料夾。",
+  canaryFoldersAdd: "新增保護資料夾",
+  canaryFoldersLimit: "自訂勒索保護資料夾已達上限（32 個）",
+  canaryFoldersDuplicate: "所選資料夾已在勒索保護清單中",
+  realtimePausedBanner: "即時資料夾防護暫停中，將於 {until} 自動恢復",
+  realtimePause15m: "暫停 15 分鐘",
+  realtimePause60m: "暫停 1 小時",
+  realtimeResumeNow: "立即恢復防護",
+  realtimePausedToast: "已暫停即時防護 {m} 分鐘，時間到將自動恢復",
+  realtimeResumedToast: "即時防護已恢復運作",
+  dndToggledToast: "全螢幕免打擾模式已{state}",
+  dragDropOverlayTitle: "放開檔案或資料夾即可立即掃描",
+  dragDropOverlayDesc: "支援同時拖放多個檔案與資料夾進行深度防毒檢驗",
+  openVirusTotal: "VirusTotal",
 };
 
 export type Dict = typeof zh;
@@ -647,9 +679,9 @@ const en: Dict = {
   frozenTerminatedToast: "Terminated process PID {pid}",
   frozenTerminatedQuarantinedToast: "Terminated PID {pid} and quarantined its executable",
   frozenResumedToast: "Resumed process PID {pid}",
-  startupAuditTitle: "Startup & Scheduled Task Audit",
+  startupAuditTitle: "Startup, Services, Hijack & Extension Audit",
   startupAuditDesc:
-    "Read-only audit of Windows Registry Run/RunOnce keys, Startup folders, and third-party Scheduled Tasks with executable scanning and command-line inspection.",
+    "Read-only audit of Run/RunOnce, Startup folders, Scheduled Tasks, auto-start services, IFEO/Winlogon hijacks, and high-risk Chrome/Edge/Brave extensions.",
   startupAuditRun: "Audit startup items",
   startupAuditRunning: "Auditing & scanning…",
   startupAuditEmpty: "Click the button to inspect all Windows startup persistence entries.",
@@ -683,6 +715,38 @@ const en: Dict = {
   exportSuccessToast: "Security report saved to {path}",
   clearHistory: "Clear history",
   historyClearedToast: "Cleared persisted scan history",
+
+  // Memory YARA scan, Self-Updater, Custom Canaries, Realtime Pause, Drag-Drop & VT (v1.7.0)
+  memoryScanTitle: "Live Process Memory Scan (Fileless YARA-X)",
+  memoryScanDesc:
+    "Scans private executable memory regions of running processes via read-only Win32 APIs to catch reflective DLL loaders and fileless payloads without kernel drivers.",
+  memoryScanRun: "Scan process memory",
+  memoryScanRunning: "Scanning memory…",
+  memoryScanMenuDesc: "Inspect live process executable memory for fileless threats",
+  memoryScanEmpty: "No memory scan run yet. Click to inspect live user-space processes.",
+  memoryScanStats: "Scanned {procs} processes (skipped {skipped} protected) · {regions} regions · {bytes} · {ms} ms",
+  memoryScanClean: "No known fileless malware patterns detected in running process memory.",
+  memoryScanHits: "Detected {n} suspicious in-memory indicator(s)! Review the affected process below.",
+  appUpdateAutoInstall: "Verify SHA-256 & Upgrade",
+  appUpdateDownloading: "Downloading & verifying SHA-256…",
+  appUpdateLaunchedToast: "Verified SHA-256 and launched v{ver} setup wizard",
+  canaryFoldersTitle: "Custom Ransomware-Protected Folders",
+  canaryFoldersDesc:
+    "In addition to Desktop, Documents and Pictures, add up to 32 extra folders to protect with live ransomware canary decoys.",
+  canaryFoldersEmpty: "Using default folders (Desktop, Documents, Pictures). Add extra folders anytime.",
+  canaryFoldersAdd: "Add protected folder",
+  canaryFoldersLimit: "Custom protected folders reached the 32-folder limit",
+  canaryFoldersDuplicate: "Selected folder is already in the protected list",
+  realtimePausedBanner: "Real-time folder shield paused — auto-resumes at {until}",
+  realtimePause15m: "Pause 15m",
+  realtimePause60m: "Pause 1h",
+  realtimeResumeNow: "Resume now",
+  realtimePausedToast: "Real-time shield paused for {m} minutes (auto-resumes)",
+  realtimeResumedToast: "Real-time shield resumed",
+  dndToggledToast: "Fullscreen Do-Not-Disturb {state}",
+  dragDropOverlayTitle: "Drop files or folders to scan immediately",
+  dragDropOverlayDesc: "Supports dropping multiple files and folders for deep inspection",
+  openVirusTotal: "VirusTotal",
 };
 
 export const DICTS = { "zh-TW": zh, en } as const;

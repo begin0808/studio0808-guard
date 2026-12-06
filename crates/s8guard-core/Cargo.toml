@@ -16,6 +16,7 @@ s8guard-cloud = { workspace = true }
 s8guard-pal = { workspace = true }
 s8guard-types = { workspace = true }
 serde = { workspace = true }
+sevenz-rust2 = { workspace = true }
 sha2 = { workspace = true }
 tar = { workspace = true }
 uuid = { workspace = true }

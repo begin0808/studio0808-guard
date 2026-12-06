@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppConfig,
+  AppUpdateDownloadOutcome,
   AppUpdateOutcome,
   ConnectionState,
   DaemonStatus,
@@ -15,6 +16,7 @@ import type {
   IpcEvent,
   LaunchInfo,
   LaunchOutcome,
+  MemoryScanSummary,
   QuarantineEntry,
   QuarantinePruneOutcome,
   ScanSummary,
@@ -66,6 +68,12 @@ export const api = {
   applyOfflineUpdate: (bundleDir: string) =>
     call<UpdateOutcome>("apply_offline_update", { bundleDir }),
   checkAppUpdate: () => call<AppUpdateOutcome>("check_app_update"),
+  downloadAndLaunchAppUpdate: (version: string) =>
+    call<AppUpdateDownloadOutcome>("download_and_launch_app_update", { version }),
+  scanProcessMemory: () => call<MemoryScanSummary>("scan_process_memory"),
+  pauseRealtime: (minutes: number) => call<void>("pause_realtime", { minutes }),
+  resumeRealtime: () => call<void>("resume_realtime"),
+  openVirusTotalHash: (sha256: string) => call<void>("open_virustotal_hash", { sha256 }),
   listFrozenProcesses: () => call<FrozenProcessInfo[]>("list_frozen_processes"),
   resumeFrozenProcess: (pid: number) =>
     call<FrozenDispositionOutcome>("resume_frozen_process", { pid }),
@@ -98,6 +106,21 @@ export function onTrayAction(cb: (action: string) => void): Promise<UnlistenFn> 
 
 export function onScanRequest(cb: (path: string) => void): Promise<UnlistenFn> {
   return listen<string>(EVENT_SCAN_REQUEST, (e) => cb(e.payload));
+}
+
+export function onDragEnter(cb: () => void): Promise<UnlistenFn> {
+  return listen("tauri://drag-enter", () => cb());
+}
+
+export function onDragLeave(cb: () => void): Promise<UnlistenFn> {
+  return listen("tauri://drag-leave", () => cb());
+}
+
+export function onDragDrop(cb: (paths: string[]) => void): Promise<UnlistenFn> {
+  return listen<{ paths?: string[] }>("tauri://drag-drop", (e) => {
+    const paths = Array.isArray(e.payload?.paths) ? e.payload.paths.filter((p): p is string => typeof p === "string" && p.length > 0) : [];
+    cb(paths);
+  });
 }
 
 /** `true` when running inside the Tauri webview (vs. a plain browser preview). */

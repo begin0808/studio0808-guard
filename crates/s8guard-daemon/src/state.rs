@@ -13,14 +13,15 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, Timelike, Utc};
 use s8guard_cloud::{CloudClientOptions, CloudReputationClient};
 use s8guard_core::{
-    decode_hex, CleanFileCache, CloudReputationProvider, DirectoryScanOptions, EngineSnapshot,
-    QuarantineConfig, QuarantineVault, RestoreOptions, ScanEngine, ScanHistoryStore,
-    SignatureHashStore, YaraEngine, YaraRuleSource, BUILTIN_YARA_RULES,
+    decode_hex, hash_reader_counted, CleanFileCache, CloudReputationProvider, DirectoryScanOptions,
+    EngineSnapshot, QuarantineConfig, QuarantineVault, RestoreOptions, ScanEngine,
+    ScanHistoryStore, SignatureHashStore, YaraEngine, YaraRuleSource, BUILTIN_YARA_RULES,
 };
 use s8guard_pal::PlatformSecurity;
 use s8guard_types::{
-    AppConfig, DaemonStatus, FrozenProcessInfo, IpcEvent, IpcRequest, IpcResponse, S8Error,
-    ScanSummary, ScanType, ScanVerdict, StartupAuditItem, ThreatSeverity, MAX_EXCLUDED_PATHS,
+    AppConfig, DaemonStatus, FrozenProcessInfo, IpcEvent, IpcRequest, IpcResponse,
+    MemoryScanFinding, MemoryScanSummary, S8Error, ScanSummary, ScanType, ScanVerdict,
+    StartupAuditItem, ThreatSeverity, MAX_EXCLUDED_PATHS,
 };
 use s8guard_updater::{SignatureUpdater, UpdateOptions, VerifyingKey};
 use tokio::sync::{broadcast, Mutex as AsyncMutex};
@@ -172,6 +173,7 @@ pub struct DaemonState {
     cloud: Arc<CloudReputationClient>,
     clean_cache: Option<Arc<CleanFileCache>>,
     history_store: Option<Arc<ScanHistoryStore>>,
+    realtime_paused_until: Arc<RwLock<Option<DateTime<Utc>>>>,
 }
 
 impl DaemonState {
@@ -326,6 +328,7 @@ impl DaemonState {
             cloud,
             clean_cache,
             history_store,
+            realtime_paused_until: Arc::new(RwLock::new(None)),
         }))
     }
 
@@ -357,15 +360,50 @@ impl DaemonState {
         &self.shields
     }
 
-    /// Starts/stops the real-time shields to match the active configuration.
+    /// Starts/stops the real-time shields to match the active configuration
+    /// (honouring any active temporary real-time pause timer).
     /// Runs the blocking work on Tokio's blocking pool.
     pub async fn reconcile_shields(&self) {
-        let Ok(cfg) = self.current_config() else {
+        let Ok(mut cfg) = self.current_config() else {
             return;
         };
+        if self.active_realtime_pause_until().is_some() {
+            cfg.realtime_hot_folders_enabled = false;
+        }
         let shields = Arc::clone(&self.shields);
         if let Err(err) = tokio::task::spawn_blocking(move || shields.reconcile(&cfg)).await {
             warn!(error = %err, "shield reconcile task failed");
+        }
+    }
+
+    /// Returns the active temporary real-time pause deadline if it has not yet expired.
+    fn active_realtime_pause_until(&self) -> Option<DateTime<Utc>> {
+        let now = Utc::now();
+        let current = self.realtime_paused_until.read().ok().and_then(|g| *g)?;
+        if current > now {
+            Some(current)
+        } else {
+            None
+        }
+    }
+
+    /// Auto-resumes the real-time hot-folder shield once a temporary pause expires (`v1.7.0`).
+    pub async fn check_realtime_pause_expiry(&self) {
+        let expired = {
+            let Ok(mut guard) = self.realtime_paused_until.write() else {
+                return;
+            };
+            match *guard {
+                Some(until) if until <= Utc::now() => {
+                    *guard = None;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if expired {
+            info!("temporary real-time shield pause expired; resuming protection");
+            self.reconcile_shields().await;
         }
     }
 
@@ -469,6 +507,7 @@ impl DaemonState {
             usb_shield_active: shield_status.usb_active,
             host_on_battery,
             host_fullscreen_busy,
+            realtime_paused_until: self.active_realtime_pause_until(),
             uptime_seconds: self.started_at.elapsed().as_secs(),
         })
     }
@@ -665,6 +704,59 @@ impl DaemonState {
                 let resp = self.execute_app_update_check().await;
                 DispatchOutcome {
                     response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::DownloadAppUpdate { version } => {
+                info!(
+                    version = %version,
+                    client_pid = ?peer.pid,
+                    "AUDIT: verified app installer self-update download requested"
+                );
+                let resp = self.execute_download_app_update(&version).await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ScanProcessMemory => {
+                info!(client_pid = ?peer.pid, "live process memory YARA-X scan requested");
+                let resp = self.execute_process_memory_scan().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::PauseRealtime { minutes } => {
+                let mins = minutes.clamp(1, 240);
+                let until = Utc::now() + chrono::Duration::minutes(i64::from(mins));
+                if let Ok(mut guard) = self.realtime_paused_until.write() {
+                    *guard = Some(until);
+                }
+                warn!(
+                    minutes = mins,
+                    until = %until,
+                    client_pid = ?peer.pid,
+                    "AUDIT: temporary real-time shield pause requested"
+                );
+                self.reconcile_shields().await;
+                DispatchOutcome {
+                    response: IpcResponse::Ack,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ResumeRealtime => {
+                if let Ok(mut guard) = self.realtime_paused_until.write() {
+                    *guard = None;
+                }
+                info!(client_pid = ?peer.pid, "AUDIT: real-time shield resumed");
+                self.reconcile_shields().await;
+                DispatchOutcome {
+                    response: IpcResponse::Ack,
                     deferred_scan: None,
                 }
             }
@@ -1309,6 +1401,242 @@ impl DaemonState {
         }
     }
 
+    /// Downloads the official GitHub Release installer (`Studio0808.Guard_<ver>_x64-setup.exe`)
+    /// and verifies its streaming SHA-256 digest against `SHA256SUMS.txt` before committing
+    /// it into `<data_dir>/updates/` (`v1.7.0`). Hard-blocked when `offline_mode == true`.
+    async fn execute_download_app_update(self: &Arc<Self>, version: &str) -> IpcResponse {
+        const MAX_INSTALLER_BYTES: u64 = 100 * 1024 * 1024;
+        const MAX_SUMS_BYTES: u64 = 64 * 1024;
+
+        let cfg = match self.current_config() {
+            Ok(c) => c,
+            Err(err) => {
+                return IpcResponse::Error {
+                    message: err.to_string(),
+                };
+            }
+        };
+        if cfg.offline_mode {
+            return IpcResponse::Error {
+                message: S8Error::OfflineModeBlocked.to_string(),
+            };
+        }
+
+        let clean_ver = version.trim().trim_start_matches('v');
+        let parsed = match semver::Version::parse(clean_ver) {
+            Ok(v) if v.pre.is_empty() && v.build.is_empty() => v.to_string(),
+            _ => {
+                return IpcResponse::Error {
+                    message: format!("invalid release version format: {version}"),
+                };
+            }
+        };
+
+        let updates_dir = self.paths.data_dir.join("updates");
+        let ver_for_bg = parsed.clone();
+
+        let res = tokio::task::spawn_blocking(move || -> Result<(PathBuf, String, u64), String> {
+            use std::io::{Read, Write};
+
+            std::fs::create_dir_all(&updates_dir)
+                .map_err(|err| format!("failed to prepare updates directory: {err}"))?;
+
+            let asset_name = format!("Studio0808.Guard_{ver_for_bg}_x64-setup.exe");
+            let base_url = format!(
+                "https://github.com/begin0808/studio0808-guard/releases/download/v{ver_for_bg}"
+            );
+            let sums_url = format!("{base_url}/SHA256SUMS.txt");
+            let installer_url = format!("{base_url}/{asset_name}");
+
+            let client = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(120))
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .user_agent(format!("s8guard-daemon/{}", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|err| format!("failed to build HTTP client: {err}"))?;
+
+            // 1. Download and parse SHA256SUMS.txt first (fail closed if missing).
+            let sums_resp = client
+                .get(&sums_url)
+                .send()
+                .map_err(|err| format!("failed to fetch SHA256SUMS.txt: {err}"))?;
+            if !sums_resp.status().is_success() {
+                return Err(format!(
+                    "SHA256SUMS.txt returned HTTP {}",
+                    sums_resp.status().as_u16()
+                ));
+            }
+            let mut sums_raw = Vec::new();
+            sums_resp
+                .take(MAX_SUMS_BYTES)
+                .read_to_end(&mut sums_raw)
+                .map_err(|err| format!("failed reading SHA256SUMS.txt: {err}"))?;
+            let sums_text = String::from_utf8_lossy(&sums_raw);
+            let expected_sha = parse_expected_sha256(&sums_text, &asset_name)
+                .ok_or_else(|| format!("SHA256SUMS.txt does not list {asset_name}"))?;
+
+            // 2. Stream installer into a `.part` file bounded to 100 MiB.
+            let final_path = updates_dir.join(&asset_name);
+            let part_path = updates_dir.join(format!("{asset_name}.part"));
+            let _ = std::fs::remove_file(&part_path);
+
+            let mut inst_resp = client
+                .get(&installer_url)
+                .send()
+                .map_err(|err| format!("failed to download installer: {err}"))?;
+            if !inst_resp.status().is_success() {
+                return Err(format!(
+                    "installer download returned HTTP {}",
+                    inst_resp.status().as_u16()
+                ));
+            }
+
+            {
+                let mut out = std::fs::File::create(&part_path)
+                    .map_err(|err| format!("failed to create installer file: {err}"))?;
+                let mut buf = [0u8; 64 * 1024];
+                let mut total: u64 = 0;
+                loop {
+                    let n = inst_resp
+                        .read(&mut buf)
+                        .map_err(|err| format!("installer download interrupted: {err}"))?;
+                    if n == 0 {
+                        break;
+                    }
+                    total = total.saturating_add(n as u64);
+                    if total > MAX_INSTALLER_BYTES {
+                        drop(out);
+                        let _ = std::fs::remove_file(&part_path);
+                        return Err("installer exceeded 100 MiB safety limit".to_string());
+                    }
+                    if let Some(slice) = buf.get(..n) {
+                        out.write_all(slice)
+                            .map_err(|err| format!("failed writing installer: {err}"))?;
+                    }
+                }
+                out.sync_all()
+                    .map_err(|err| format!("failed flushing installer: {err}"))?;
+            }
+
+            // 3. Verify exact SHA-256 digest before renaming into place.
+            let mut part_file = std::fs::File::open(&part_path)
+                .map_err(|err| format!("failed reopening installer for hash check: {err}"))?;
+            let (actual_digest, size_bytes) = hash_reader_counted(&mut part_file)
+                .map_err(|err| format!("failed hashing downloaded installer: {err}"))?;
+            drop(part_file);
+            let actual_hex = actual_digest.to_hex();
+            if !actual_hex.eq_ignore_ascii_case(&expected_sha) {
+                let _ = std::fs::remove_file(&part_path);
+                return Err(format!(
+                    "SHA-256 verification failed (expected {expected_sha}, got {actual_hex})"
+                ));
+            }
+
+            let _ = std::fs::remove_file(&final_path);
+            std::fs::rename(&part_path, &final_path)
+                .map_err(|err| format!("failed finalizing verified installer: {err}"))?;
+
+            Ok((final_path, actual_hex, size_bytes))
+        })
+        .await;
+
+        match res {
+            Ok(Ok((installer_path, sha256, size_bytes))) => {
+                info!(
+                    version = %parsed,
+                    size_bytes,
+                    sha256 = %sha256,
+                    path = %installer_path.display(),
+                    "verified app installer update ready to launch"
+                );
+                IpcResponse::AppUpdateDownloaded {
+                    version: parsed,
+                    installer_path,
+                    sha256,
+                    size_bytes,
+                }
+            }
+            Ok(Err(message)) => IpcResponse::Error { message },
+            Err(join_err) => IpcResponse::Error {
+                message: format!("app update download task failed: {join_err}"),
+            },
+        }
+    }
+
+    /// Runs an on-demand read-only YARA-X scan over committed `MEM_PRIVATE` executable
+    /// memory regions of running user-space processes (`v1.7.0`).
+    async fn execute_process_memory_scan(self: &Arc<Self>) -> IpcResponse {
+        #[cfg(windows)]
+        {
+            let engine = Arc::clone(&self.scan_engine);
+            let started = Instant::now();
+            let res = tokio::task::spawn_blocking(move || {
+                const MAX_FINDINGS: usize = 64;
+                let mut findings: Vec<MemoryScanFinding> = Vec::new();
+                let stats = s8guard_pal_win::scan_live_process_memory(|chunk| {
+                    if findings.len() >= MAX_FINDINGS {
+                        return false;
+                    }
+                    if let Some((threat_name, severity, rule_name)) =
+                        engine.scan_memory_buffer(chunk.bytes)
+                    {
+                        findings.push(MemoryScanFinding {
+                            pid: chunk.pid,
+                            process_name: chunk.process_name.to_string(),
+                            image_path: chunk.image_path.cloned(),
+                            region_base: chunk.region_base,
+                            region_size: chunk.bytes.len() as u64,
+                            threat_name,
+                            severity,
+                            rule_name,
+                        });
+                        // One primary hit per process is sufficient; advance to next PID.
+                        return false;
+                    }
+                    true
+                });
+
+                MemoryScanSummary {
+                    scanned_processes: stats.scanned_processes,
+                    skipped_processes: stats.skipped_processes,
+                    scanned_regions: stats.scanned_regions,
+                    scanned_bytes: stats.scanned_bytes,
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    findings,
+                }
+            })
+            .await;
+
+            match res {
+                Ok(summary) => {
+                    info!(
+                        scanned_processes = summary.scanned_processes,
+                        scanned_regions = summary.scanned_regions,
+                        scanned_bytes = summary.scanned_bytes,
+                        findings = summary.findings.len(),
+                        duration_ms = summary.duration_ms,
+                        "live process memory scan completed"
+                    );
+                    IpcResponse::ProcessMemoryScan(summary)
+                }
+                Err(err) => IpcResponse::Error {
+                    message: format!("process memory scan task failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            IpcResponse::ProcessMemoryScan(MemoryScanSummary {
+                scanned_processes: 0,
+                skipped_processes: 0,
+                scanned_regions: 0,
+                scanned_bytes: 0,
+                duration_ms: 0,
+                findings: Vec::new(),
+            })
+        }
+    }
+
     async fn execute_startup_audit(self: &Arc<Self>) -> IpcResponse {
         #[cfg(windows)]
         {
@@ -1802,6 +2130,34 @@ fn default_platform() -> Arc<dyn PlatformSecurity> {
     Arc::new(s8guard_pal::StdTestPlatform::default())
 }
 
+/// Parses a `SHA256SUMS.txt` manifest (`<64-hex>  <filename>`) and extracts the
+/// lowercase 64-character SHA-256 hex digest for `asset_name`.
+fn parse_expected_sha256(sums_text: &str, asset_name: &str) -> Option<String> {
+    for line in sums_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(hex) = parts.next() else {
+            continue;
+        };
+        let Some(raw_name) = parts.next() else {
+            continue;
+        };
+        let clean_name = raw_name.trim_start_matches('*');
+        let matches_asset = clean_name.eq_ignore_ascii_case(asset_name)
+            || clean_name
+                .rsplit(['/', '\\'])
+                .next()
+                .is_some_and(|base| base.eq_ignore_ascii_case(asset_name));
+        if matches_asset && hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(hex.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod scheduled_scan_tests {
     use super::*;
@@ -1867,5 +2223,19 @@ mod scheduled_scan_tests {
             local_dt(2026, 5, 8, 3, 0),
             Some(run1)
         ));
+    }
+
+    #[test]
+    fn parses_sha256sums_manifest_strictly() {
+        let digest = "A".repeat(64);
+        let sums = format!(
+            "{digest}  Studio0808.Guard_1.7.0_x64-setup.exe\n\
+             0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *s8guard-cli.exe\n"
+        );
+        assert_eq!(
+            parse_expected_sha256(&sums, "Studio0808.Guard_1.7.0_x64-setup.exe"),
+            Some("a".repeat(64))
+        );
+        assert_eq!(parse_expected_sha256(&sums, "missing.exe"), None);
     }
 }

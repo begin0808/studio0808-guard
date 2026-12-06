@@ -141,6 +141,10 @@ export function ProtectionPanel() {
     saveConfig,
     addExclusionPaths,
     removeExclusionPath,
+    addCustomCanaryFolders,
+    removeCustomCanaryPath,
+    pauseRealtime,
+    resumeRealtime,
     exportConfigBackup,
     importConfigBackup,
     connected,
@@ -214,18 +218,51 @@ export function ProtectionPanel() {
           statusBadge={
             status
               ? {
-                  label: status.realtime_shield_active ? t("shieldActive") : t("shieldInactive"),
-                  active: status.realtime_shield_active,
+                  label: status.realtime_paused_until
+                    ? t("shieldInactive")
+                    : status.realtime_shield_active
+                      ? t("shieldActive")
+                      : t("shieldInactive"),
+                  active: status.realtime_shield_active && !status.realtime_paused_until,
                 }
               : undefined
           }
           control={
-            <Toggle
-              label={t("realtime")}
-              checked={!!cfg?.realtime_hot_folders_enabled}
-              disabled={!connected || !cfg}
-              onChange={(v) => void patchConfig({ realtime_hot_folders_enabled: v })}
-            />
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {connected && cfg?.realtime_hot_folders_enabled && !status?.realtime_paused_until && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void pauseRealtime(15)}
+                    className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:border-amber-400 hover:text-amber-700"
+                  >
+                    {t("realtimePause15m")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void pauseRealtime(60)}
+                    className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:border-amber-400 hover:text-amber-700"
+                  >
+                    {t("realtimePause60m")}
+                  </button>
+                </>
+              )}
+              {connected && status?.realtime_paused_until && (
+                <button
+                  type="button"
+                  onClick={() => void resumeRealtime()}
+                  className="rounded-full bg-amber-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+                >
+                  {t("realtimeResumeNow")}
+                </button>
+              )}
+              <Toggle
+                label={t("realtime")}
+                checked={!!cfg?.realtime_hot_folders_enabled}
+                disabled={!connected || !cfg}
+                onChange={(v) => void patchConfig({ realtime_hot_folders_enabled: v })}
+              />
+            </div>
           }
         />
         <SettingRow
@@ -347,6 +384,57 @@ export function ProtectionPanel() {
             }
           />
         </div>
+      </Section>
+
+      {/* Custom ransomware canary protected folders (v1.7.0) */}
+      <Section title={t("canaryFoldersTitle")} icon={<LockKeyhole size={16} className="text-guard-green" />}>
+        <p className="text-xs leading-relaxed text-slate-500">{t("canaryFoldersDesc")}</p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-slate-500">
+            {t("exclusionsCount", {
+              n: cfg?.custom_canary_paths?.length ?? 0,
+              max: CONFIG_LIMITS.maxCustomCanaryPaths,
+            })}
+          </span>
+          <button
+            type="button"
+            disabled={!connected || !cfg}
+            onClick={() => void addCustomCanaryFolders()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-guard-green hover:text-guard-green disabled:opacity-40"
+          >
+            <FolderPlus size={14} />
+            {t("canaryFoldersAdd")}
+          </button>
+        </div>
+        {(cfg?.custom_canary_paths?.length ?? 0) === 0 ? (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 py-5 text-center text-xs text-slate-400">
+            {t("canaryFoldersEmpty")}
+          </div>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {(cfg?.custom_canary_paths ?? []).map((item) => (
+              <li
+                key={item}
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2"
+              >
+                <SafeText
+                  text={item}
+                  title
+                  className="selectable min-w-0 flex-1 truncate font-mono text-xs text-slate-700"
+                />
+                <button
+                  type="button"
+                  disabled={!connected}
+                  onClick={() => void removeCustomCanaryPath(item)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 text-xs text-slate-500 transition hover:border-rose-300 hover:text-rose-600 disabled:opacity-40"
+                >
+                  <Trash2 size={12} />
+                  {t("exclusionsRemove")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </Section>
 
       {/* Graphical scan exclusions manager (v1.4.0) */}
@@ -640,7 +728,7 @@ export function PrivacyPanel() {
 }
 
 export function VaultPanel() {
-  const { t, quarantine, connected, pruneQuarantineNow } = useGuard();
+  const { t, quarantine, connected, pruneQuarantineNow, openVirusTotal } = useGuard();
   const [query, setQuery] = useState("");
   const [restoring, setRestoring] = useState<QuarantineEntry | null>(null);
   const [excluding, setExcluding] = useState<QuarantineEntry | null>(null);
@@ -714,6 +802,14 @@ export function VaultPanel() {
                   <div className="mt-1 flex items-center gap-1 font-mono text-[11px] text-slate-400">
                     <span className="selectable truncate">{e.sha256}</span>
                     <CopyButton text={e.sha256} />
+                    <button
+                      type="button"
+                      onClick={() => void openVirusTotal(e.sha256)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-guard-green hover:text-guard-green"
+                    >
+                      <ExternalLink size={10} />
+                      {t("openVirusTotal")}
+                    </button>
                   </div>
                   <div className="mt-1 text-xs text-slate-400">
                     {formatDateTime(e.quarantined_at)} · {formatBytes(e.original_size_bytes)}
@@ -769,9 +865,11 @@ export function UpdatePanel() {
     importing,
     appUpdate,
     checkingAppUpdate,
+    downloadingAppUpdate,
     checkUpdates,
     importOfflineBundle,
     checkAppUpdate,
+    downloadAndInstallAppUpdate,
     openReleaseUrl,
     updateLog,
     connected,
@@ -884,14 +982,29 @@ export function UpdatePanel() {
           </div>
           <div className="flex flex-wrap gap-2">
             {appUpdate?.updateAvailable && (
-              <button
-                type="button"
-                onClick={() => void openReleaseUrl(appUpdate.releaseUrl)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-guard-green-dark"
-              >
-                <ExternalLink size={15} />
-                {t("appUpdateDownload")}
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={!connected || offline || downloadingAppUpdate}
+                  onClick={() => void downloadAndInstallAppUpdate(appUpdate.latestVersion)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-50"
+                >
+                  {downloadingAppUpdate ? (
+                    <Loader2 size={15} className="animate-spin" />
+                  ) : (
+                    <Download size={15} />
+                  )}
+                  {downloadingAppUpdate ? t("appUpdateDownloading") : t("appUpdateAutoInstall")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openReleaseUrl(appUpdate.releaseUrl)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:border-guard-green hover:text-guard-green"
+                >
+                  <ExternalLink size={15} />
+                  {t("appUpdateDownload")}
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -951,6 +1064,10 @@ export function ReportsPanel() {
     startupItems,
     auditingStartup,
     runStartupAudit,
+    memoryScan,
+    scanningMemory,
+    runMemoryScan,
+    openVirusTotal,
     quarantineDirectFile,
     scanTypeLabel,
   } = g;
@@ -1074,6 +1191,19 @@ export function ReportsPanel() {
                     <SafeText text={threatName(th.report.verdict)} />
                   </div>
                   <SafeText text={th.report.path} title className="selectable block truncate font-mono text-xs text-slate-500" />
+                  {th.report.sha256 && (
+                    <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-slate-400">
+                      <span className="selectable truncate">{th.report.sha256}</span>
+                      <button
+                        type="button"
+                        onClick={() => void openVirusTotal(th.report.sha256!)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-guard-green hover:text-guard-green"
+                      >
+                        <ExternalLink size={10} />
+                        {t("openVirusTotal")}
+                      </button>
+                    </div>
+                  )}
                 </div>
                 {th.status === "pending" ? (
                   <div className="flex shrink-0 gap-1.5">
@@ -1102,6 +1232,84 @@ export function ReportsPanel() {
                         ? t("autoQuarantined")
                         : t("ignored")}
                   </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      {/* Live process memory fileless YARA-X scanner (v1.7.0) */}
+      <Section title={t("memoryScanTitle")} icon={<Cpu size={16} className="text-guard-green" />}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-[220px] flex-1">
+            <p className="text-xs leading-relaxed text-slate-500">{t("memoryScanDesc")}</p>
+            {memoryScan && (
+              <div className="mt-1 text-xs font-semibold text-slate-700">
+                {t("memoryScanStats", {
+                  procs: memoryScan.scanned_processes,
+                  skipped: memoryScan.skipped_processes,
+                  regions: memoryScan.scanned_regions,
+                  bytes: formatBytes(memoryScan.scanned_bytes),
+                  ms: memoryScan.duration_ms,
+                })}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={!connected || scanningMemory}
+            onClick={() => void runMemoryScan()}
+            className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-50"
+          >
+            {scanningMemory ? <Loader2 size={14} className="animate-spin" /> : <Cpu size={14} />}
+            {scanningMemory ? t("memoryScanRunning") : t("memoryScanRun")}
+          </button>
+        </div>
+
+        {memoryScan === null ? (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 py-5 text-center text-xs text-slate-400">
+            {t("memoryScanEmpty")}
+          </div>
+        ) : memoryScan.findings.length === 0 ? (
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-3 text-xs font-medium text-emerald-800">
+            <CheckCircle2 size={15} className="shrink-0 text-guard-green" />
+            <span>{t("memoryScanClean")}</span>
+          </div>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {memoryScan.findings.map((hit, idx) => (
+              <li
+                key={`${hit.pid}-${hit.rule_name}-${idx}`}
+                className="rounded-xl border border-rose-300 bg-rose-50/60 p-3 text-xs shadow-sm"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-md bg-rose-100 px-2 py-0.5 font-mono text-[11px] font-bold text-rose-700">
+                      PID {hit.pid}
+                    </span>
+                    <SafeText text={hit.process_name} className="font-semibold text-slate-900" />
+                    <span className="font-mono text-[11px] text-rose-700">{hit.threat_name}</span>
+                  </div>
+                  {hit.image_path && (
+                    <button
+                      type="button"
+                      onClick={() => void quarantineDirectFile(hit.image_path!, hit.threat_name)}
+                      className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                    >
+                      {t("quarantine")}
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1 font-mono text-[11px] text-slate-600">
+                  Rule: {hit.rule_name} · Base: 0x{hit.region_base.toString(16)} ({formatBytes(hit.region_size)})
+                </div>
+                {hit.image_path && (
+                  <SafeText
+                    text={hit.image_path}
+                    title
+                    className="selectable mt-0.5 block truncate font-mono text-[11px] text-slate-500"
+                  />
                 )}
               </li>
             ))}

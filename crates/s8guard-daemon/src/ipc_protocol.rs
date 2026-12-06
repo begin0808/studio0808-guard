@@ -133,6 +133,7 @@ mod tests {
                 uptime_seconds: 42,
                 host_on_battery: false,
                 host_fullscreen_busy: false,
+                realtime_paused_until: None,
             }),
             IpcResponse::ScanStarted { job_id: id },
             IpcResponse::ScanCancelled {
@@ -166,6 +167,20 @@ mod tests {
                 removed_count: 2,
                 reclaimed_bytes: 4096,
             },
+            IpcResponse::AppUpdateDownloaded {
+                version: "1.7.0".to_string(),
+                installer_path: PathBuf::from(r"C:\tmp\Studio0808.Guard_1.7.0_x64-setup.exe"),
+                sha256: "c".repeat(64),
+                size_bytes: 18_000_000,
+            },
+            IpcResponse::ProcessMemoryScan(s8guard_types::MemoryScanSummary {
+                scanned_processes: 10,
+                skipped_processes: 5,
+                scanned_regions: 24,
+                scanned_bytes: 65_536,
+                duration_ms: 120,
+                findings: vec![],
+            }),
             IpcResponse::Ack,
             IpcResponse::Error {
                 message: "boom".to_string(),

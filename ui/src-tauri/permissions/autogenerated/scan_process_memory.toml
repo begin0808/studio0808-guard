@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scan-process-memory"
+description = "Enables the scan_process_memory command without any pre-configured scope."
+commands.allow = ["scan_process_memory"]
+
+[[permission]]
+identifier = "deny-scan-process-memory"
+description = "Denies the scan_process_memory command without any pre-configured scope."
+commands.deny = ["scan_process_memory"]

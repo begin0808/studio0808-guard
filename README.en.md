@@ -20,7 +20,7 @@
 1. Download the latest `Studio0808 Guard_<version>_x64-setup.exe` and `SHA256SUMS.txt` from **[GitHub Releases](https://github.com/begin0808/studio0808-guard/releases)** (or via the 1-click button on the [official website](https://begin0808.github.io/studio0808-guard/)).
 2. Verify integrity in PowerShell:
    ```powershell
-   (Get-FileHash '.\Studio0808.Guard_1.6.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash '.\Studio0808.Guard_1.7.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
    ```
 3. Run the installer wizard (supports both **English** and **Traditional Chinese**). Uninstalling automatically stops the background service and cleans up all ransomware canary files.
 
@@ -31,8 +31,8 @@
 ## Key Features
 
 - 🛡️ **Driverless & Zero-BSOD Architecture**: Pure user-mode Rust engine with zero kernel drivers, designed to run safely alongside Windows Defender.
-- ⚡ **4-Stage Fast Scan Funnel + Incremental Cache**: Clean-file SQLite cache accelerates repeat scans → Authenticode trust shortcut → Bloom filter + SQLite hash lookup → ZIP/GZIP/TAR.GZ/ISO unpacking, Office macro / PDF inspection, YARA-X, and PE heuristics.
-- 🔥 **Real-Time Shields, Battery/DND & Security Reports**: USB auto-scan, hot-zone watcher, ransomware canary freeze modal, Windows Run/Scheduled Task audit, battery/fullscreen DND scheduled scans, durable SQLite scan history, and HTML/CSV/JSON report export.
+- ⚡ **4-Stage Fast Scan Funnel + Fileless Memory YARA-X**: Clean-file SQLite cache accelerates repeat scans → Authenticode trust shortcut → Bloom filter + SQLite hash lookup → ZIP/7z/GZIP/TAR.GZ/ISO unpacking, `.lnk` & NTFS ADS inspection, Office macro / PDF analysis, live process memory YARA-X scanning, and PE heuristics.
+- 🔥 **Real-Time Shields, Custom Canaries & One-Click Upgrade**: USB auto-scan, pausable hot-zone watcher (15m/1h auto-resume), custom ransomware canary folders + freeze modal, Run/Tasks/Services/IFEO/Winlogon/Browser extension audit, drag-and-drop scanning, SHA-256 verified app self-updater, and HTML/CSV/JSON report export.
 - 🔐 **Ed25519-Signed Signature Updates**: Auto-checks 20 seconds after startup and every 6 hours against our 8-hour signature factory (01:43 / 09:43 / 17:43 UTC+8) with zero-FP gates, anti-rollback protection, and atomic hot-swapping.
 - 🗄️ **Encrypted Quarantine Vault & Exclusions**: ChaCha20-Poly1305 encryption with strict reparse-point refusal (anti-LPE), graphical scan exclusions, and one-click Vault "Restore & Exclude".
 - ☀️ **Clean Light Interface & Native Tray Alerts**: Responsive unified light UI (繁體中文 / English) with 4-color dynamic tray shield icons and Windows native Toast notifications.

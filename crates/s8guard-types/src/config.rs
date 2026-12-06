@@ -27,6 +27,8 @@ pub const DEFAULT_HEURISTIC_SENSITIVITY: u8 = 2;
 pub const MAX_HEURISTIC_SENSITIVITY: u8 = 3;
 /// Maximum number of user-configured scan exclusions (`v1.4.0`).
 pub const MAX_EXCLUDED_PATHS: usize = 64;
+/// Maximum number of user-configured custom ransomware canary folders (`v1.7.0`).
+pub const MAX_CUSTOM_CANARY_PATHS: usize = 32;
 /// Minimum scheduled scan interval in days.
 pub const MIN_SCHEDULED_SCAN_INTERVAL_DAYS: u8 = 1;
 /// Default scheduled scan interval in days (weekly).
@@ -72,6 +74,9 @@ pub struct AppConfig {
     /// User-trusted local files or directories excluded from scanning (max 64, `v1.4.0`).
     #[serde(default)]
     pub excluded_paths: Vec<String>,
+    /// User-configured additional folders protected by ransomware canary decoys (max 32, `v1.7.0`).
+    #[serde(default)]
+    pub custom_canary_paths: Vec<String>,
     /// Enable periodic automatic quick scans (`v1.4.0`).
     #[serde(default)]
     pub scheduled_scan_enabled: bool,
@@ -203,6 +208,7 @@ impl Default for AppConfig {
             behavior_shield_enabled: false,
             usb_shield_enabled: true,
             excluded_paths: Vec::new(),
+            custom_canary_paths: Vec::new(),
             scheduled_scan_enabled: false,
             scheduled_scan_interval_days: DEFAULT_SCHEDULED_SCAN_INTERVAL_DAYS,
             scheduled_scan_hour: DEFAULT_SCHEDULED_SCAN_HOUR,
@@ -307,6 +313,16 @@ impl AppConfig {
             )));
         }
         for raw in &self.excluded_paths {
+            validate_excluded_path(raw)?;
+        }
+
+        if self.custom_canary_paths.len() > MAX_CUSTOM_CANARY_PATHS {
+            return Err(S8Error::InvalidConfig(format!(
+                "custom_canary_paths cannot exceed {MAX_CUSTOM_CANARY_PATHS} entries, got {}",
+                self.custom_canary_paths.len()
+            )));
+        }
+        for raw in &self.custom_canary_paths {
             validate_excluded_path(raw)?;
         }
 

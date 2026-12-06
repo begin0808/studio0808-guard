@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-resume-realtime"
+description = "Enables the resume_realtime command without any pre-configured scope."
+commands.allow = ["resume_realtime"]
+
+[[permission]]
+identifier = "deny-resume-realtime"
+description = "Denies the resume_realtime command without any pre-configured scope."
+commands.deny = ["resume_realtime"]

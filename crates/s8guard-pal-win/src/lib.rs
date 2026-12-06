@@ -60,6 +60,8 @@ mod fs_guard;
 #[cfg(windows)]
 pub mod known_folders;
 #[cfg(windows)]
+pub mod mem_scan;
+#[cfg(windows)]
 mod platform;
 #[cfg(windows)]
 pub mod power;
@@ -91,6 +93,8 @@ pub use dir_watch::{DirChange, DirChangeKind, DirectoryWatcher, WatchBatch, Watc
 pub use drives::list_removable_drives;
 #[cfg(windows)]
 pub use known_folders::{known_folder_path, KnownFolder};
+#[cfg(windows)]
+pub use mem_scan::{scan_live_process_memory, MemoryRegionChunk, MemoryWalkStats};
 #[cfg(windows)]
 pub use platform::{is_locked_error, WindowsPlatform};
 #[cfg(windows)]

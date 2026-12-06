@@ -14,7 +14,18 @@ import {
   type ReactNode,
 } from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { api, isTauri, onConnection, onDaemonEvent, onScanRequest, onTrayAction, toUiError } from "../lib/ipc";
+import {
+  api,
+  isTauri,
+  onConnection,
+  onDaemonEvent,
+  onDragDrop,
+  onDragEnter,
+  onDragLeave,
+  onScanRequest,
+  onTrayAction,
+  toUiError,
+} from "../lib/ipc";
 import { translate, type DictKey, type Lang } from "../lib/i18n";
 import { formatBytes, localizeDaemonMessage, localizeShieldAlert, safeDisplay, threatName, verdictClass } from "../lib/format";
 import { buildSecurityReportCsv, buildSecurityReportHtml, buildSecurityReportJson } from "../lib/reports";
@@ -26,6 +37,7 @@ import type {
   FrozenProcessInfo,
   IpcEvent,
   LaunchInfo,
+  MemoryScanSummary,
   QuarantineEntry,
   ScanSummary,
   ScanType,
@@ -100,9 +112,13 @@ interface GuardState {
   importing: boolean;
   appUpdate: AppUpdateOutcome | null;
   checkingAppUpdate: boolean;
+  downloadingAppUpdate: boolean;
   frozenProcesses: FrozenProcessInfo[];
   startupItems: StartupAuditItem[] | null;
   auditingStartup: boolean;
+  memoryScan: MemoryScanSummary | null;
+  scanningMemory: boolean;
+  draggingFiles: boolean;
   launching: boolean;
   launchInfo: LaunchInfo | null;
   toasts: Toast[];
@@ -129,9 +145,16 @@ interface GuardActions {
   deleteEntry: (id: string) => Promise<boolean>;
   addExclusionPaths: (mode: "folders" | "files") => Promise<void>;
   removeExclusionPath: (path: string) => Promise<void>;
+  addCustomCanaryFolders: () => Promise<void>;
+  removeCustomCanaryPath: (path: string) => Promise<void>;
   checkUpdates: () => Promise<void>;
   importOfflineBundle: () => Promise<void>;
   checkAppUpdate: (silent?: boolean) => Promise<void>;
+  downloadAndInstallAppUpdate: (version: string) => Promise<void>;
+  runMemoryScan: () => Promise<void>;
+  pauseRealtime: (minutes: number) => Promise<void>;
+  resumeRealtime: () => Promise<void>;
+  openVirusTotal: (sha256: string) => Promise<void>;
   refreshFrozenProcesses: () => Promise<void>;
   resumeFrozenProcess: (pid: number) => Promise<boolean>;
   terminateFrozenProcess: (pid: number, quarantineImage?: boolean) => Promise<boolean>;
@@ -213,9 +236,13 @@ export function GuardProvider({ children }: { children: ReactNode }) {
   const [importing, setImporting] = useState(false);
   const [appUpdate, setAppUpdate] = useState<AppUpdateOutcome | null>(null);
   const [checkingAppUpdate, setCheckingAppUpdate] = useState(false);
+  const [downloadingAppUpdate, setDownloadingAppUpdate] = useState(false);
   const [frozenProcesses, setFrozenProcesses] = useState<FrozenProcessInfo[]>([]);
   const [startupItems, setStartupItems] = useState<StartupAuditItem[] | null>(null);
   const [auditingStartup, setAuditingStartup] = useState(false);
+  const [memoryScan, setMemoryScan] = useState<MemoryScanSummary | null>(null);
+  const [scanningMemory, setScanningMemory] = useState(false);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchInfo, setLaunchInfo] = useState<LaunchInfo | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -759,6 +786,56 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     [patchConfig],
   );
 
+  const addCustomCanaryFolders = useCallback(async () => {
+    const base = configRef.current;
+    if (!base) {
+      toast("error", tNow("statusDisconnected"));
+      return;
+    }
+    const existing = base.custom_canary_paths ?? [];
+    if (existing.length >= 32) {
+      toast("warn", tNow("canaryFoldersLimit"));
+      return;
+    }
+    try {
+      const picked = await openDialog({
+        directory: true,
+        multiple: true,
+        title: tNow("canaryFoldersAdd"),
+      });
+      const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+      if (paths.length === 0) return;
+      const lowerSet = new Set(existing.map((p) => p.toLowerCase()));
+      const next = [...existing];
+      let added = 0;
+      for (const p of paths) {
+        if (next.length >= 32) break;
+        if (!lowerSet.has(p.toLowerCase())) {
+          lowerSet.add(p.toLowerCase());
+          next.push(p);
+          added += 1;
+        }
+      }
+      if (added === 0) {
+        toast("info", tNow("canaryFoldersDuplicate"));
+        return;
+      }
+      await patchConfig({ custom_canary_paths: next });
+    } catch (err) {
+      toastError(err);
+    }
+  }, [patchConfig, toast, toastError]);
+
+  const removeCustomCanaryPath = useCallback(
+    async (target: string) => {
+      const base = configRef.current;
+      if (!base) return;
+      const next = (base.custom_canary_paths ?? []).filter((p) => p !== target);
+      await patchConfig({ custom_canary_paths: next });
+    },
+    [patchConfig],
+  );
+
   const deleteEntry = useCallback(
     async (id: string) => {
       const entry = quarantine.find((e) => e.id === id);
@@ -854,6 +931,79 @@ export function GuardProvider({ children }: { children: ReactNode }) {
       }
     },
     [checkingAppUpdate, toast, toastError],
+  );
+
+  const downloadAndInstallAppUpdate = useCallback(
+    async (version: string) => {
+      if (downloadingAppUpdate) return;
+      if (configRef.current?.offline_mode) {
+        toast("info", tNow("onlineDisabledOffline"));
+        return;
+      }
+      setDownloadingAppUpdate(true);
+      try {
+        const res = await api.downloadAndLaunchAppUpdate(version);
+        toast("success", tNow("appUpdateLaunchedToast", { ver: res.version }));
+      } catch (err) {
+        toastError(err);
+      } finally {
+        setDownloadingAppUpdate(false);
+      }
+    },
+    [downloadingAppUpdate, toast, toastError],
+  );
+
+  const runMemoryScan = useCallback(async () => {
+    if (scanningMemory) return;
+    setScanningMemory(true);
+    try {
+      const summary = await api.scanProcessMemory();
+      setMemoryScan(summary);
+      toast(
+        summary.findings.length > 0 ? "warn" : "success",
+        summary.findings.length > 0
+          ? tNow("memoryScanHits", { n: summary.findings.length })
+          : tNow("memoryScanClean"),
+      );
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setScanningMemory(false);
+    }
+  }, [scanningMemory, toast, toastError]);
+
+  const pauseRealtime = useCallback(
+    async (minutes: number) => {
+      try {
+        await api.pauseRealtime(minutes);
+        toast("info", tNow("realtimePausedToast", { m: minutes }));
+        await refreshStatus();
+      } catch (err) {
+        toastError(err);
+      }
+    },
+    [refreshStatus, toast, toastError],
+  );
+
+  const resumeRealtime = useCallback(async () => {
+    try {
+      await api.resumeRealtime();
+      toast("success", tNow("realtimeResumedToast"));
+      await refreshStatus();
+    } catch (err) {
+      toastError(err);
+    }
+  }, [refreshStatus, toast, toastError]);
+
+  const openVirusTotal = useCallback(
+    async (sha256: string) => {
+      try {
+        await api.openVirusTotalHash(sha256);
+      } catch (err) {
+        toastError(err);
+      }
+    },
+    [toastError],
   );
 
   const resumeFrozenProcess = useCallback(
@@ -965,7 +1115,7 @@ export function GuardProvider({ children }: { children: ReactNode }) {
         if (!target) return;
         const payload = {
           generatedAt: new Date().toISOString(),
-          appVersion: statusRef.current?.version ?? "1.6.0",
+          appVersion: statusRef.current?.version ?? "1.7.0",
           lang: langRef.current,
           status: statusRef.current,
           history: historyRef.current,
@@ -1064,13 +1214,19 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Tray quick actions + Windows Explorer right-click scan requests.
+  // Tray quick actions + Windows Explorer right-click scan requests + drag-and-drop.
   const startScanRef = useRef(startScan);
   startScanRef.current = startScan;
   const checkUpdatesRef = useRef(checkUpdates);
   checkUpdatesRef.current = checkUpdates;
   const checkAppUpdateRef = useRef(checkAppUpdate);
   checkAppUpdateRef.current = checkAppUpdate;
+  const pauseRealtimeRef = useRef(pauseRealtime);
+  pauseRealtimeRef.current = pauseRealtime;
+  const resumeRealtimeRef = useRef(resumeRealtime);
+  resumeRealtimeRef.current = resumeRealtime;
+  const patchConfigRef = useRef(patchConfig);
+  patchConfigRef.current = patchConfig;
   const appUpdateCheckedRef = useRef(false);
 
   useEffect(() => {
@@ -1078,15 +1234,48 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     const unTray = onTrayAction((action) => {
       if (action === "quick-scan") void startScanRef.current("Quick");
       else if (action === "check-update") void checkUpdatesRef.current();
+      else if (action === "pause-15m") void pauseRealtimeRef.current(15);
+      else if (action === "pause-60m") void pauseRealtimeRef.current(60);
+      else if (action === "resume-realtime") void resumeRealtimeRef.current();
+      else if (action === "toggle-dnd") {
+        const current = configRef.current?.dnd_fullscreen_enabled ?? true;
+        const next = !current;
+        void patchConfigRef.current({ dnd_fullscreen_enabled: next }).then((ok) => {
+          if (ok) {
+            toast(
+              "info",
+              tNow("dndToggledToast", {
+                state:
+                  langRef.current === "zh-TW"
+                    ? next
+                      ? "開啟"
+                      : "關閉"
+                    : next
+                      ? "enabled"
+                      : "disabled",
+              }),
+            );
+          }
+        });
+      }
     });
     const unScan = onScanRequest((path) => {
       if (path) void startScanRef.current("Custom", [path]);
     });
+    const unDragEnter = onDragEnter(() => setDraggingFiles(true));
+    const unDragLeave = onDragLeave(() => setDraggingFiles(false));
+    const unDragDrop = onDragDrop((paths) => {
+      setDraggingFiles(false);
+      if (paths.length > 0) void startScanRef.current("Custom", paths);
+    });
     return () => {
       void unTray.then((f) => f()).catch(() => undefined);
       void unScan.then((f) => f()).catch(() => undefined);
+      void unDragEnter.then((f) => f()).catch(() => undefined);
+      void unDragLeave.then((f) => f()).catch(() => undefined);
+      void unDragDrop.then((f) => f()).catch(() => undefined);
     };
-  }, [tauri]);
+  }, [tauri, toast]);
 
   // Execute any `--scan <path>` queued from a fresh Explorer right-click launch once connected,
   // and run a single quiet app-update check (strictly skipped in offline_mode).
@@ -1129,9 +1318,13 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     importing,
     appUpdate,
     checkingAppUpdate,
+    downloadingAppUpdate,
     frozenProcesses,
     startupItems,
     auditingStartup,
+    memoryScan,
+    scanningMemory,
+    draggingFiles,
     launching,
     launchInfo,
     toasts,
@@ -1158,9 +1351,16 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     deleteEntry,
     addExclusionPaths,
     removeExclusionPath,
+    addCustomCanaryFolders,
+    removeCustomCanaryPath,
     checkUpdates,
     importOfflineBundle,
     checkAppUpdate,
+    downloadAndInstallAppUpdate,
+    runMemoryScan,
+    pauseRealtime,
+    resumeRealtime,
+    openVirusTotal,
     refreshFrozenProcesses,
     resumeFrozenProcess,
     terminateFrozenProcess,

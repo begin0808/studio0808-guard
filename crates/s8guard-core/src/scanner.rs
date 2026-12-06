@@ -39,9 +39,10 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use crate::document_inspect::{
-    inspect_gzip_bytes, inspect_iso9660_bytes, inspect_ole2_macro_bytes, inspect_ooxml_member,
-    inspect_pdf_bytes, inspect_tar_bytes, is_gzip_magic, is_iso9660_magic, is_ole2_magic,
-    is_pdf_magic, is_tar_magic,
+    inspect_7z_bytes, inspect_gzip_bytes, inspect_iso9660_bytes, inspect_lnk_bytes,
+    inspect_ole2_macro_bytes, inspect_ooxml_member, inspect_pdf_bytes, inspect_tar_bytes,
+    is_7z_magic, is_gzip_magic, is_iso9660_magic, is_lnk_magic, is_ole2_magic, is_pdf_magic,
+    is_tar_magic,
 };
 use crate::hash_db::{
     hash_bytes, HashLookupOutcome, Sha256Digest, SignatureHashStore, HASH_READ_BUFFER_SIZE,
@@ -584,7 +585,12 @@ impl ScanEngine {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
 
-        let verdict = analyze_content_stage3(&bytes, &digest, &sig_trust, &display_label, snap);
+        let mut verdict = analyze_content_stage3(&bytes, &digest, &sig_trust, &display_label, snap);
+        if matches!(verdict, ScanVerdict::Clean) {
+            if let Some(ads_verdict) = self.inspect_ntfs_ads(path, &display_label, snap) {
+                verdict = ads_verdict;
+            }
+        }
         if matches!(
             verdict,
             ScanVerdict::Clean | ScanVerdict::WhitelistedTrustedSigner { .. }
@@ -600,6 +606,114 @@ impl ScanEngine {
             }
         }
         build_report(path_buf, actual_size, Some(sha256_hex), started, verdict)
+    }
+
+    /// Scans a raw in-memory process buffer with the live YARA-X ruleset (`v1.7.0`).
+    ///
+    /// Returns `(threat_name, severity, rule_name)` on the highest-severity match.
+    #[must_use]
+    pub fn scan_memory_buffer(&self, bytes: &[u8]) -> Option<(String, ThreatSeverity, String)> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let snap = self.snapshot().ok()?;
+        let report = snap.yara_engine.scan_bytes(bytes).ok()?;
+        let primary = report.primary_match()?;
+        Some((
+            primary.threat_name.clone(),
+            primary.severity,
+            primary.rule_name.clone(),
+        ))
+    }
+
+    /// Inspects non-default NTFS Alternate Data Streams (ADS) attached to `path` (`v1.7.0`).
+    ///
+    /// Ignores benign `Zone.Identifier` / metadata streams and inspects up to 8 hidden
+    /// data streams (each bounded to 4 MiB) for embedded executables, scripts, hashes,
+    /// `.lnk` lures, or YARA-X rule matches.
+    fn inspect_ntfs_ads(
+        &self,
+        path: &Path,
+        display_label: &str,
+        snap: &EngineSnapshot,
+    ) -> Option<ScanVerdict> {
+        const MAX_ADS_STREAMS: usize = 8;
+        const MAX_ADS_READ_BYTES: u64 = 4 * 1024 * 1024;
+
+        let streams = self.pal.list_alternate_data_streams(path).ok()?;
+        for stream in streams.into_iter().take(MAX_ADS_STREAMS) {
+            let lower = stream.name.to_ascii_lowercase();
+            // Skip standard browser/OS metadata streams (never executable payloads).
+            if lower.is_empty()
+                || lower == "zone.identifier"
+                || lower == "smartscreen"
+                || lower == "encryptable"
+                || lower.starts_with("dropbox")
+                || lower.starts_with("onedrive")
+                || lower.starts_with("com.dropbox")
+            {
+                continue;
+            }
+            if stream.size_bytes == 0 || stream.size_bytes > MAX_ADS_READ_BYTES {
+                continue;
+            }
+            let Ok(buf) =
+                self.pal
+                    .read_alternate_data_stream(path, &stream.name, MAX_ADS_READ_BYTES)
+            else {
+                continue;
+            };
+            if buf.is_empty() || (buf.len() as u64) > MAX_ADS_READ_BYTES {
+                continue;
+            }
+            let breadcrumb = format!("{display_label}:{}", stream.name);
+            let verdict = scan_archive_member_bytes(&buf, &breadcrumb, snap);
+            match verdict {
+                ScanVerdict::Malicious {
+                    threat_name,
+                    severity,
+                    source,
+                } => {
+                    return Some(ScanVerdict::Malicious {
+                        threat_name: format!("{threat_name} (ADS:{})", stream.name),
+                        severity,
+                        source,
+                    });
+                }
+                ScanVerdict::Suspicious {
+                    threat_name,
+                    score,
+                    reasons,
+                } => {
+                    return Some(ScanVerdict::Suspicious {
+                        threat_name: format!("{threat_name} (ADS:{})", stream.name),
+                        score,
+                        reasons,
+                    });
+                }
+                _ => {
+                    // Hidden executable (`MZ` PE) tucked inside an NTFS Alternate Data Stream
+                    // is a classic defense-evasion technique.
+                    if is_pe_magic(&buf) {
+                        return Some(ScanVerdict::Malicious {
+                            threat_name: format!(
+                                "Heuristic.NTFS.HiddenExecutableADS ({})",
+                                stream.name
+                            ),
+                            severity: ThreatSeverity::High,
+                            source: DetectionSource::Heuristic {
+                                score: 90,
+                                reasons: vec![format!(
+                                    "Hidden PE executable embedded inside NTFS Alternate Data Stream ':{}'",
+                                    stream.name
+                                )],
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Scans an in-memory byte buffer through the full content funnel without touching disk.
@@ -1079,8 +1193,9 @@ fn analyze_content_stage3(
         }
     }
 
-    // 3.1b Pure-memory ISO 9660, POSIX TAR & GZIP/.tar.gz phishing container inspection.
-    if is_iso9660_magic(bytes) || is_tar_magic(bytes) || is_gzip_magic(bytes) {
+    // 3.1b Pure-memory ISO 9660, POSIX TAR, GZIP/.tar.gz & 7-Zip phishing container inspection.
+    if is_iso9660_magic(bytes) || is_tar_magic(bytes) || is_gzip_magic(bytes) || is_7z_magic(bytes)
+    {
         let limits = ArchiveLimits::from_config(&snap.config);
         let mut container_malicious: Option<ScanVerdict> = None;
 
@@ -1121,6 +1236,8 @@ fn analyze_content_stage3(
 
         let container_res = if is_iso9660_magic(bytes) {
             inspect_iso9660_bytes(bytes, display_label, &limits, &mut handle_member)
+        } else if is_7z_magic(bytes) {
+            inspect_7z_bytes(bytes, display_label, &limits, &mut handle_member)
         } else if is_gzip_magic(bytes) {
             inspect_gzip_bytes(bytes, display_label, &limits, &mut handle_member)
         } else {
@@ -1142,13 +1259,17 @@ fn analyze_content_stage3(
         }
     }
 
-    // 3.1c Static PDF & legacy Office OLE2 macro analysis.
+    // 3.1c Static PDF, legacy Office OLE2 macro & Windows `.lnk` shortcut analysis.
     if is_pdf_magic(bytes) {
         if let Some(verdict) = inspect_pdf_bytes(bytes) {
             return verdict;
         }
     } else if is_ole2_magic(bytes) {
         if let Some(verdict) = inspect_ole2_macro_bytes(bytes) {
+            return verdict;
+        }
+    } else if is_lnk_magic(bytes) {
+        if let Some(verdict) = inspect_lnk_bytes(bytes) {
             return verdict;
         }
     }
@@ -1246,6 +1367,10 @@ fn scan_archive_member_bytes(bytes: &[u8], breadcrumb: &str, snap: &EngineSnapsh
         }
     } else if is_ole2_magic(bytes) {
         if let Some(verdict) = inspect_ole2_macro_bytes(bytes) {
+            return verdict;
+        }
+    } else if is_lnk_magic(bytes) {
+        if let Some(verdict) = inspect_lnk_bytes(bytes) {
             return verdict;
         }
     }

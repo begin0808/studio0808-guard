@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     AppConfig, FileScanReport, QuarantineEntry, S8Error, ScanSummary, ScanType, ScanVerdict,
+    ThreatSeverity,
 };
 
 /// Hard maximum size in bytes for a single IPC NDJSON message (1 MiB) to prevent memory DoS.
@@ -34,7 +35,33 @@ pub struct DaemonStatus {
     pub host_on_battery: bool,
     #[serde(default)]
     pub host_fullscreen_busy: bool,
+    #[serde(default)]
+    pub realtime_paused_until: Option<DateTime<Utc>>,
     pub uptime_seconds: u64,
+}
+
+/// Single in-memory fileless malware hit discovered during a live process memory scan (`v1.7.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryScanFinding {
+    pub pid: u32,
+    pub process_name: String,
+    pub image_path: Option<PathBuf>,
+    pub region_base: u64,
+    pub region_size: u64,
+    pub threat_name: String,
+    pub severity: ThreatSeverity,
+    pub rule_name: String,
+}
+
+/// Summary of an on-demand live process memory YARA-X scan (`v1.7.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryScanSummary {
+    pub scanned_processes: u32,
+    pub skipped_processes: u32,
+    pub scanned_regions: u32,
+    pub scanned_bytes: u64,
+    pub duration_ms: u64,
+    pub findings: Vec<MemoryScanFinding>,
 }
 
 /// A process currently suspended by the ransomware canary or behavior shield,
@@ -90,6 +117,14 @@ pub enum IpcRequest {
         bundle_dir: PathBuf,
     },
     CheckAppUpdate,
+    DownloadAppUpdate {
+        version: String,
+    },
+    ScanProcessMemory,
+    PauseRealtime {
+        minutes: u32,
+    },
+    ResumeRealtime,
     ListFrozenProcesses,
     ResumeFrozenProcess {
         pid: u32,
@@ -145,6 +180,13 @@ pub enum IpcResponse {
         update_available: bool,
         release_url: String,
     },
+    AppUpdateDownloaded {
+        version: String,
+        installer_path: PathBuf,
+        sha256: String,
+        size_bytes: u64,
+    },
+    ProcessMemoryScan(MemoryScanSummary),
     FrozenProcesses {
         processes: Vec<FrozenProcessInfo>,
     },

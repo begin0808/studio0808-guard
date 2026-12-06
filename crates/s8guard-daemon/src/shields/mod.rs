@@ -370,6 +370,8 @@ struct ShieldSlots {
     #[cfg(windows)]
     canary: Option<canary::CanaryShield>,
     #[cfg(windows)]
+    canary_dirs_active: Vec<PathBuf>,
+    #[cfg(windows)]
     behavior: Option<behavior::BehaviorShield>,
     #[cfg(windows)]
     usb: Option<usb::UsbShield>,
@@ -505,7 +507,16 @@ impl ShieldManager {
         };
         #[cfg(windows)]
         {
-            let settings = self.load_settings();
+            let mut settings = self.load_settings();
+            for raw in &cfg.custom_canary_paths {
+                if settings.extra_canary_dirs.len() >= MAX_CUSTOM_FOLDERS {
+                    break;
+                }
+                let p = PathBuf::from(raw.trim());
+                if p.is_absolute() && p.is_dir() && !is_system_location(&p) {
+                    settings.extra_canary_dirs.push(p);
+                }
+            }
             self.reconcile_hot_folder(&mut slots, cfg.realtime_hot_folders_enabled, &settings);
             self.reconcile_canary(&mut slots, cfg.canary_shield_enabled, &settings);
             self.reconcile_behavior(&mut slots, cfg.behavior_shield_enabled, &settings);
@@ -537,6 +548,7 @@ impl ShieldManager {
             if let Some(canary) = slots.canary.take() {
                 canary.stop_and_cleanup(&self.ctx);
             }
+            slots.canary_dirs_active.clear();
             self.canary_active.store(false, Ordering::Release);
             if let Some(beh) = slots.behavior.take() {
                 beh.stop();
@@ -606,29 +618,47 @@ impl ShieldManager {
 
     #[cfg(windows)]
     fn reconcile_canary(&self, slots: &mut ShieldSlots, enabled: bool, settings: &ShieldSettings) {
+        let desired_dirs = if enabled {
+            self.canary_dirs(settings)
+        } else {
+            Vec::new()
+        };
+        let needs_restart =
+            enabled && slots.canary.is_some() && slots.canary_dirs_active != desired_dirs;
+        if needs_restart {
+            if let Some(canary) = slots.canary.take() {
+                canary.stop_and_cleanup(&self.ctx);
+            }
+            slots.canary_dirs_active.clear();
+            self.canary_active.store(false, Ordering::Release);
+            info!("reloading ransomware canary shield with updated protected folders");
+        }
+
         match (enabled, slots.canary.is_some()) {
             (true, false) => {
-                let dirs = self.canary_dirs(settings);
                 let heal_delay = self
                     .options
                     .canary_heal_delay
                     .unwrap_or(canary::DEFAULT_HEAL_DELAY);
                 match canary::CanaryShield::start(
                     &self.ctx,
-                    dirs,
+                    desired_dirs.clone(),
                     Arc::clone(&self.canary_stats),
                     heal_delay,
                 ) {
                     Ok(shield) => {
                         info!(
                             decoys = shield.deployed_paths().len(),
+                            folders = desired_dirs.len(),
                             "ransomware canary shield started"
                         );
                         slots.canary = Some(shield);
+                        slots.canary_dirs_active = desired_dirs;
                         self.canary_active.store(true, Ordering::Release);
                     }
                     Err(err) => {
                         warn!(error = %err, "ransomware canary shield could not start");
+                        slots.canary_dirs_active.clear();
                         self.canary_active.store(false, Ordering::Release);
                     }
                 }
@@ -637,6 +667,7 @@ impl ShieldManager {
                 if let Some(canary) = slots.canary.take() {
                     canary.stop_and_cleanup(&self.ctx);
                 }
+                slots.canary_dirs_active.clear();
                 self.canary_active.store(false, Ordering::Release);
                 info!("ransomware canary shield stopped and decoys removed");
             }

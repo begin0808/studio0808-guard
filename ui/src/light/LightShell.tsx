@@ -13,9 +13,11 @@ import {
   BarChart3,
   CheckCircle2,
   CircleHelp,
+  FolderSearch,
   Globe,
   Loader2,
   LockKeyhole,
+  PauseCircle,
   Play,
   RefreshCcw,
   ShieldAlert,
@@ -32,7 +34,7 @@ import { AboutPanel, PrivacyPanel, ProtectionPanel, ReportsPanel, UpdatePanel, V
 
 type Panel = "protection" | "privacy" | "vault" | "update" | "reports" | "about";
 
-export const APP_VERSION = "1.6.0";
+export const APP_VERSION = "1.7.0";
 
 export function LightShell() {
   const g = useGuard();
@@ -102,6 +104,38 @@ export function LightShell() {
           >
             {t("frozenBannerBtn")}
           </button>
+        </div>
+      )}
+
+      {/* Amber banner when real-time folder shield is temporarily paused */}
+      {status?.realtime_paused_until && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 sm:px-6">
+          <span className="inline-flex items-center gap-2">
+            <PauseCircle size={15} className="shrink-0 text-amber-600" />
+            <span>
+              {t("realtimePausedBanner", {
+                until: formatDateTime(status.realtime_paused_until),
+              })}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void g.resumeRealtime()}
+            className="rounded-full bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700"
+          >
+            {t("realtimeResumeNow")}
+          </button>
+        </div>
+      )}
+
+      {/* Drag-and-drop full-window scan overlay (v1.7.0) */}
+      {g.draggingFiles && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/35 backdrop-blur-[2px]">
+          <div className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-guard-green bg-white px-10 py-8 text-center shadow-2xl">
+            <FolderSearch size={42} className="text-guard-green" />
+            <div className="text-lg font-bold text-slate-900">{t("dragDropOverlayTitle")}</div>
+            <div className="text-xs text-slate-500">{t("dragDropOverlayDesc")}</div>
+          </div>
         </div>
       )}
 

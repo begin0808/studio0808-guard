@@ -19,6 +19,10 @@ const TRAY_ID: &str = "s8guard-tray";
 const MENU_OPEN: &str = "s8guard-open";
 const MENU_QUICK_SCAN: &str = "s8guard-quick-scan";
 const MENU_CHECK_UPDATE: &str = "s8guard-check-update";
+const MENU_PAUSE_15M: &str = "s8guard-pause-15m";
+const MENU_PAUSE_60M: &str = "s8guard-pause-60m";
+const MENU_RESUME_REALTIME: &str = "s8guard-resume-realtime";
+const MENU_TOGGLE_DND: &str = "s8guard-toggle-dnd";
 const MENU_QUIT: &str = "s8guard-quit";
 
 /// Visual protection state displayed by the system tray shield icon.
@@ -33,6 +37,8 @@ pub enum TrayVisualState {
     Threat = 2,
     /// Background daemon unreachable (Gray).
     Disconnected = 3,
+    /// Real-time shield temporarily paused by user (Amber, `v1.7.0`).
+    Paused = 4,
 }
 
 static LAST_TRAY_STATE: AtomicU8 = AtomicU8::new(u8::MAX);
@@ -82,6 +88,7 @@ pub fn set_tray_state(app: &AppHandle, state: TrayVisualState) {
         TrayVisualState::Scanning => "Studio0808 Guard — 正在掃描中...",
         TrayVisualState::Threat => "Studio0808 Guard — 偵測到威脅，請立即查看",
         TrayVisualState::Disconnected => "Studio0808 Guard — 正在連線至背景防護服務",
+        TrayVisualState::Paused => "Studio0808 Guard — 即時防護暫停中（將於到期後自動恢復）",
     };
     let _ = tray.set_tooltip(Some(tooltip));
 }
@@ -179,6 +186,7 @@ pub(crate) fn render_tray_shield_rgba(state: TrayVisualState) -> Vec<u8> {
         TrayVisualState::Scanning => ([25, 118, 210, 255], [13, 71, 161, 255]),
         TrayVisualState::Threat => ([211, 47, 47, 255], [140, 20, 20, 255]),
         TrayVisualState::Disconnected => ([117, 117, 117, 255], [66, 66, 66, 255]),
+        TrayVisualState::Paused => ([217, 119, 6, 255], [146, 64, 14, 255]),
     };
     let glyph: [u8; 4] = [255, 255, 255, 255];
 
@@ -253,6 +261,12 @@ fn point_in_glyph(state: TrayVisualState, x: usize, y: usize) -> bool {
             // Horizontal dash '-'
             (11..=20).contains(&x) && (14..=16).contains(&y)
         }
+        TrayVisualState::Paused => {
+            // Two vertical pause bars '||'
+            let left = (11..=13).contains(&x) && (9..=21).contains(&y);
+            let right = (18..=20).contains(&x) && (9..=21).contains(&y);
+            left || right
+        }
     }
 }
 
@@ -280,10 +294,54 @@ pub fn install(app: &App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let pause15 = MenuItem::with_id(
+        handle,
+        MENU_PAUSE_15M,
+        "暫停即時防護 15 分鐘",
+        true,
+        None::<&str>,
+    )?;
+    let pause60 = MenuItem::with_id(
+        handle,
+        MENU_PAUSE_60M,
+        "暫停即時防護 1 小時",
+        true,
+        None::<&str>,
+    )?;
+    let resume = MenuItem::with_id(
+        handle,
+        MENU_RESUME_REALTIME,
+        "立即恢復即時防護",
+        true,
+        None::<&str>,
+    )?;
+    let toggle_dnd = MenuItem::with_id(
+        handle,
+        MENU_TOGGLE_DND,
+        "切換全螢幕勿擾模式",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(handle, MENU_QUIT, "完全退出", true, None::<&str>)?;
     let sep_a = PredefinedMenuItem::separator(handle)?;
     let sep_b = PredefinedMenuItem::separator(handle)?;
-    let menu = Menu::with_items(handle, &[&open, &sep_a, &quick, &update, &sep_b, &quit])?;
+    let sep_c = PredefinedMenuItem::separator(handle)?;
+    let menu = Menu::with_items(
+        handle,
+        &[
+            &open,
+            &sep_a,
+            &quick,
+            &update,
+            &sep_b,
+            &pause15,
+            &pause60,
+            &resume,
+            &toggle_dnd,
+            &sep_c,
+            &quit,
+        ],
+    )?;
 
     let initial_icon = Image::new_owned(
         render_tray_shield_rgba(TrayVisualState::Disconnected),
@@ -306,6 +364,18 @@ pub fn install(app: &App) -> tauri::Result<()> {
             MENU_CHECK_UPDATE => {
                 show_main_window(app);
                 let _ = app.emit(EVENT_TRAY_ACTION, "check-update");
+            }
+            MENU_PAUSE_15M => {
+                let _ = app.emit(EVENT_TRAY_ACTION, "pause-15m");
+            }
+            MENU_PAUSE_60M => {
+                let _ = app.emit(EVENT_TRAY_ACTION, "pause-60m");
+            }
+            MENU_RESUME_REALTIME => {
+                let _ = app.emit(EVENT_TRAY_ACTION, "resume-realtime");
+            }
+            MENU_TOGGLE_DND => {
+                let _ = app.emit(EVENT_TRAY_ACTION, "toggle-dnd");
             }
             MENU_QUIT => app.exit(0),
             _ => {}
@@ -335,14 +405,16 @@ mod tests {
         let scanning = render_tray_shield_rgba(TrayVisualState::Scanning);
         let threat = render_tray_shield_rgba(TrayVisualState::Threat);
         let disconnected = render_tray_shield_rgba(TrayVisualState::Disconnected);
+        let paused = render_tray_shield_rgba(TrayVisualState::Paused);
 
-        for buf in [&protected, &scanning, &threat, &disconnected] {
+        for buf in [&protected, &scanning, &threat, &disconnected, &paused] {
             assert_eq!(buf.len(), 32 * 32 * 4);
             assert!(buf.iter().any(|&b| b > 0));
         }
         assert_ne!(protected, scanning);
         assert_ne!(protected, threat);
         assert_ne!(protected, disconnected);
+        assert_ne!(protected, paused);
         assert_ne!(scanning, threat);
     }
 

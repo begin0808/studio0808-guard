@@ -1766,6 +1766,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "lzma-rust2"
+version = "0.26.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c7861572250348d13073a9035c6a83f3e583ec9a76a65ce92f338fe1107d8f5"
+
+[[package]]
 name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2624,7 +2630,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s8guard-cli"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "chrono",
  "clap",
@@ -2641,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-cloud"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "reqwest",
  "s8guard-cloud",
@@ -2654,7 +2660,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-core"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "chacha20poly1305",
  "chrono",
@@ -2667,6 +2673,7 @@ dependencies = [
  "s8guard-types",
  "serde",
  "serde_json",
+ "sevenz-rust2",
  "sha2 0.10.9",
  "tar",
  "tempfile",
@@ -2679,7 +2686,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-daemon"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "chrono",
  "clap",
@@ -2706,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-pal"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "s8guard-types",
  "tempfile",
@@ -2714,7 +2721,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-pal-win"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "s8guard-pal",
  "s8guard-types",
@@ -2727,7 +2734,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-types"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "chrono",
  "serde",
@@ -2739,7 +2746,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-updater"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "chrono",
  "ed25519-dalek",
@@ -2878,6 +2885,19 @@ checksum = "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e"
 dependencies = [
  "base16ct",
  "serde",
+]
+
+[[package]]
+name = "sevenz-rust2"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e668242e054ba8b7360918104c30c6685bdedf847909a784cf267d002f40a6a"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "js-sys",
+ "lzma-rust2",
+ "wasm-bindgen",
 ]
 
 [[package]]

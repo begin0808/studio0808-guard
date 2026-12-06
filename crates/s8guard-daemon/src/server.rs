@@ -33,8 +33,8 @@ use crate::state::{DaemonOptions, DaemonState, PeerIdentity};
 /// Maximum time to wait for active client I/O tasks to close after jobs drain.
 const CLIENT_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
-/// Tick cadence for checking whether a user-scheduled automatic quick scan is due.
-const SCHEDULED_SCAN_POLL_INTERVAL: Duration = Duration::from_secs(60);
+/// Tick cadence for scheduled scan checks and realtime-pause expiry recovery.
+const SCHEDULED_SCAN_POLL_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Running `s8guard-daemon` server instance with a graceful shutdown handle.
 pub struct RunningDaemon {
@@ -300,6 +300,7 @@ async fn run_scheduled_scan_scheduler(
                 }
             }
             _ = ticker.tick() => {
+                state.check_realtime_pause_expiry().await;
                 state.try_run_scheduled_scan(&mut last_run_local).await;
             }
         }
