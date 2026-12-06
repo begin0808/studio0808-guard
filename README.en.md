@@ -24,7 +24,9 @@
    ```
 3. Run the installer wizard (supports both **English** and **Traditional Chinese**). Uninstalling automatically stops the background service and cleans up all ransomware canary files.
 
-> Community builds are not Authenticode-signed by default, so Windows SmartScreen may show a warning. Verify the installer against `SHA256SUMS.txt` before continuing. See the **[User Manual](docs/USER_MANUAL.md)** for full setup and air-gapped USB update guides.
+> Official builds follow our **[Code Signing & Privacy Policy](CODE_SIGNING_POLICY.md)** (applying for free open-source signing via [SignPath Foundation](https://signpath.org/)). Until signed builds are live, verify the installer against `SHA256SUMS.txt` before continuing past SmartScreen. See the **[User Manual](docs/USER_MANUAL.md)** for full setup and air-gapped USB update guides.
+>
+> *Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).*
 
 ---
 

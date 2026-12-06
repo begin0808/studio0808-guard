@@ -9,11 +9,16 @@
 # `workflow_dispatch` produces the same artifacts without publishing (dry run).
 #
 # Optional code signing (off by default):
-#   vars.S8GUARD_CODESIGN_ENABLED = 'true'
-#   secrets.S8GUARD_CODESIGN_PFX_BASE64 / S8GUARD_CODESIGN_PFX_PASSWORD
-#   vars.S8GUARD_CODESIGN_TIMESTAMP (optional RFC 3161 URL)
-# Azure Trusted Signing / SignPath can replace scripts/codesign_windows.ps1 at the
-# same two call sites.
+#   Option A — SignPath Foundation (free OSS signing, recommended):
+#     vars.SIGNPATH_ENABLED = 'true'
+#     secrets.SIGNPATH_API_TOKEN
+#     secrets.SIGNPATH_ORGANIZATION_ID
+#     vars.SIGNPATH_PROJECT_SLUG (default: 'studio0808-guard')
+#     vars.SIGNPATH_POLICY_SLUG  (default: 'release-signing')
+#   Option B — Direct PFX certificate:
+#     vars.S8GUARD_CODESIGN_ENABLED = 'true'
+#     secrets.S8GUARD_CODESIGN_PFX_BASE64 / S8GUARD_CODESIGN_PFX_PASSWORD
+#     vars.S8GUARD_CODESIGN_TIMESTAMP (optional RFC 3161 URL)
 #
 # Security: `contents: read` by default; only the publish job gets
 # `contents: write`. The tag name is passed through `env:` and validated, never
@@ -42,6 +47,8 @@ jobs:
     name: Build daemon · CLI · NSIS installer
     runs-on: windows-latest
     timeout-minutes: 120
+    outputs:
+      artifact_id: ${{ steps.upload_release.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -128,17 +135,52 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $out) 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"))
           Get-Content -LiteralPath (Join-Path $out 'SHA256SUMS.txt')
 
-      - uses: actions/upload-artifact@v7
+      - id: upload_release
+        uses: actions/upload-artifact@v7
         with:
           name: windows-release
           path: dist/release/
           if-no-files-found: error
           retention-days: 30
 
+  sign:
+    name: Sign release artifacts (SignPath Foundation)
+    needs: build
+    if: ${{ vars.SIGNPATH_ENABLED == 'true' && github.ref_type == 'tag' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Submit signing request to SignPath Foundation
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'studio0808-guard' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ needs.build.outputs.artifact_id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed
+
+      - name: Regenerate SHA256SUMS.txt for signed executables
+        run: |
+          $out = 'dist/signed'
+          $lines = Get-ChildItem -LiteralPath $out -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          }
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $out) 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"))
+          Get-Content -LiteralPath (Join-Path $out 'SHA256SUMS.txt')
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-release-signed
+          path: dist/signed/
+          if-no-files-found: error
+          retention-days: 30
+
   publish:
     name: Publish GitHub Release
-    needs: build
-    if: ${{ github.ref_type == 'tag' }}
+    needs: [build, sign]
+    if: ${{ always() && github.ref_type == 'tag' && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -146,7 +188,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: windows-release
+          name: ${{ needs.sign.result == 'success' && 'windows-release-signed' || 'windows-release' }}
           path: release
 
       - name: Verify checksums
