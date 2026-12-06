@@ -25,9 +25,7 @@
    ```
 3. 執行安裝精靈（支援**繁體中文**與 **English** 介面），安裝完成即可開始防護；解除安裝時會自動停止服務並清乾淨所有勒索誘餌檔，不留殘檔。
 
-> 社群版本目前正申請 [SignPath Foundation](https://signpath.org/) 免費開源程式碼簽章（詳見 **[程式碼簽章與隱私政策](CODE_SIGNING_POLICY.md)**）。簽章正式啟用前，若 Windows SmartScreen 顯示提示，確認 `SHA256SUMS.txt` 相符後點「其他資訊 → 仍要執行」即可。完整操作與離線 USB 更新請見 **[📘 使用者操作手冊](docs/USER_MANUAL.md)**。
->
-> *Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).*
+> 社群開源版本目前由 GitHub Actions 公開自動編譯並提供 `SHA256SUMS.txt` 完整雜湊校驗（詳見 **[建置來源與隱私政策](CODE_SIGNING_POLICY.md)**）。因尚未具備付費／開源 Authenticode 商業憑證，若 Windows SmartScreen 顯示未知發行者提示，確認 `SHA256SUMS.txt` 相符後點「其他資訊 → 仍要執行」即可。完整操作與離線 USB 更新請見 **[📘 使用者操作手冊](docs/USER_MANUAL.md)**。
 
 ---
 

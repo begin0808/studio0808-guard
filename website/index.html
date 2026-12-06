@@ -754,14 +754,6 @@
     @media (max-width: 820px) {
       .shot-gallery { grid-template-columns: 1fr; }
     }
-    .foot-signpath {
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px solid rgba(93, 64, 55, 0.14);
-      font-size: 0.78rem;
-      color: var(--ink-muted);
-    }
-    .foot-signpath a { color: var(--forest-deep); font-weight: 700; text-decoration: underline; }
 
     /* Responsive Breakpoints */
     @media (max-width: 900px) {
@@ -1267,20 +1259,15 @@
   </div>
 
   <footer>
-    <div class="container">
-      <div class="foot-row">
-        <div data-i18n="footCopy">Studio0808 Guard · 採用 MPL-2.0 開源授權 · 以 Rust 安全核心打造</div>
-        <div class="foot-links">
-          <a href="./changelog.html" data-i18n="navChangelog">版本說明</a>
-          <a href="https://github.com/begin0808/studio0808-guard" data-i18n="navRepo">原始碼庫</a>
-          <a href="https://github.com/begin0808/studio0808-guard/releases" data-i18n="footReleases">版本下載</a>
-          <a href="https://github.com/begin0808/studio0808-guard/issues" data-i18n="footIssues">誤報申訴</a>
-          <a href="https://github.com/begin0808/studio0808-guard/blob/main/CODE_SIGNING_POLICY.md" data-i18n="footSigning">程式碼簽章政策</a>
-          <a href="https://github.com/begin0808/studio0808-guard/blob/main/LICENSE" data-i18n="footLicense">開源授權</a>
-        </div>
-      </div>
-      <div class="foot-signpath">
-        Free code signing provided by <a href="https://signpath.io/">SignPath.io</a>, certificate by <a href="https://signpath.org/">SignPath Foundation</a>.
+    <div class="container foot-row">
+      <div data-i18n="footCopy">Studio0808 Guard · 採用 MPL-2.0 開源授權 · 以 Rust 安全核心打造</div>
+      <div class="foot-links">
+        <a href="./changelog.html" data-i18n="navChangelog">版本說明</a>
+        <a href="https://github.com/begin0808/studio0808-guard" data-i18n="navRepo">原始碼庫</a>
+        <a href="https://github.com/begin0808/studio0808-guard/releases" data-i18n="footReleases">版本下載</a>
+        <a href="https://github.com/begin0808/studio0808-guard/issues" data-i18n="footIssues">誤報申訴</a>
+        <a href="https://github.com/begin0808/studio0808-guard/blob/main/CODE_SIGNING_POLICY.md" data-i18n="footSigning">建置與隱私政策</a>
+        <a href="https://github.com/begin0808/studio0808-guard/blob/main/LICENSE" data-i18n="footLicense">開源授權</a>
       </div>
     </div>
   </footer>
@@ -1364,7 +1351,7 @@
         footCopy: "Studio0808 Guard · Licensed under MPL-2.0 · Built with Rust",
         footReleases: "Releases",
         footIssues: "Report False Positive",
-        footSigning: "Code Signing Policy",
+        footSigning: "Build & Privacy Policy",
         footLicense: "License"
       };
 
