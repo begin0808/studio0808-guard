@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-prune-quarantine"
+description = "Enables the prune_quarantine command without any pre-configured scope."
+commands.allow = ["prune_quarantine"]
+
+[[permission]]
+identifier = "deny-prune-quarantine"
+description = "Denies the prune_quarantine command without any pre-configured scope."
+commands.deny = ["prune_quarantine"]

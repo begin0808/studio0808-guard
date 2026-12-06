@@ -13,6 +13,7 @@ import {
   CloudDownload,
   Cpu,
   Database,
+  Download,
   ExternalLink,
   FileKey2,
   FilePlus2,
@@ -31,6 +32,7 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
+  Upload,
   UserX,
   Zap,
 } from "lucide-react";
@@ -139,12 +141,18 @@ export function ProtectionPanel() {
     saveConfig,
     addExclusionPaths,
     removeExclusionPath,
+    exportConfigBackup,
+    importConfigBackup,
     connected,
     status,
   } = useGuard();
   const [limitsDraft, setLimitsDraft] = useState<Pick<
     AppConfig,
-    "max_file_size_mb" | "max_archive_depth" | "max_archive_extract_mb"
+    | "max_file_size_mb"
+    | "max_archive_depth"
+    | "max_archive_extract_mb"
+    | "quarantine_max_days"
+    | "quarantine_max_size_mb"
   > | null>(null);
   const [savingLimits, setSavingLimits] = useState(false);
 
@@ -154,6 +162,8 @@ export function ProtectionPanel() {
         max_file_size_mb: config.max_file_size_mb,
         max_archive_depth: config.max_archive_depth,
         max_archive_extract_mb: config.max_archive_extract_mb,
+        quarantine_max_days: config.quarantine_max_days ?? 30,
+        quarantine_max_size_mb: config.quarantine_max_size_mb ?? 2048,
       });
     }
   }, [config]);
@@ -163,7 +173,9 @@ export function ProtectionPanel() {
     !!limitsDraft &&
     (limitsDraft.max_file_size_mb !== config.max_file_size_mb ||
       limitsDraft.max_archive_depth !== config.max_archive_depth ||
-      limitsDraft.max_archive_extract_mb !== config.max_archive_extract_mb);
+      limitsDraft.max_archive_extract_mb !== config.max_archive_extract_mb ||
+      limitsDraft.quarantine_max_days !== (config.quarantine_max_days ?? 30) ||
+      limitsDraft.quarantine_max_size_mb !== (config.quarantine_max_size_mb ?? 2048));
 
   const clampInt = (raw: string, min: number, max: number) => {
     const n = Math.trunc(Number(raw));
@@ -309,6 +321,32 @@ export function ProtectionPanel() {
             </label>
           </div>
         )}
+        <div className="mt-2 border-t border-slate-200/60">
+          <SettingRow
+            title={t("pauseOnBattery")}
+            desc={t("pauseOnBatteryDesc")}
+            control={
+              <Toggle
+                label={t("pauseOnBattery")}
+                checked={cfg?.pause_scheduled_on_battery ?? true}
+                disabled={!connected || !cfg}
+                onChange={(v) => void patchConfig({ pause_scheduled_on_battery: v })}
+              />
+            }
+          />
+          <SettingRow
+            title={t("dndFullscreen")}
+            desc={t("dndFullscreenDesc")}
+            control={
+              <Toggle
+                label={t("dndFullscreen")}
+                checked={cfg?.dnd_fullscreen_enabled ?? true}
+                disabled={!connected || !cfg}
+                onChange={(v) => void patchConfig({ dnd_fullscreen_enabled: v })}
+              />
+            }
+          />
+        </div>
       </Section>
 
       {/* Graphical scan exclusions manager (v1.4.0) */}
@@ -416,6 +454,32 @@ export function ProtectionPanel() {
                 )
               }
             />
+            <NumberRow
+              label={t("vaultMaxDays")}
+              desc={t("vaultMaxDaysDesc")}
+              value={limitsDraft.quarantine_max_days ?? 30}
+              min={0}
+              max={CONFIG_LIMITS.maxQuarantineDays}
+              disabled={!connected}
+              onChange={(v) =>
+                setLimitsDraft((d) =>
+                  d ? { ...d, quarantine_max_days: clampInt(v, 0, CONFIG_LIMITS.maxQuarantineDays) } : d,
+                )
+              }
+            />
+            <NumberRow
+              label={t("vaultMaxSizeMb")}
+              desc={t("vaultMaxSizeMbDesc")}
+              value={limitsDraft.quarantine_max_size_mb ?? 2048}
+              min={0}
+              max={CONFIG_LIMITS.maxQuarantineSizeMb}
+              disabled={!connected}
+              onChange={(v) =>
+                setLimitsDraft((d) =>
+                  d ? { ...d, quarantine_max_size_mb: clampInt(v, 0, CONFIG_LIMITS.maxQuarantineSizeMb) } : d,
+                )
+              }
+            />
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-end gap-3 border-t border-slate-200/60 pt-4">
@@ -428,6 +492,8 @@ export function ProtectionPanel() {
                   max_file_size_mb: cfg.max_file_size_mb,
                   max_archive_depth: cfg.max_archive_depth,
                   max_archive_extract_mb: cfg.max_archive_extract_mb,
+                  quarantine_max_days: cfg.quarantine_max_days ?? 30,
+                  quarantine_max_size_mb: cfg.quarantine_max_size_mb ?? 2048,
                 })
               }
               className="rounded-full border border-slate-200 bg-white px-4 py-1.5 text-sm text-slate-600 hover:border-slate-300 disabled:opacity-40"
@@ -450,6 +516,31 @@ export function ProtectionPanel() {
           </div>
         </Section>
       )}
+
+      {/* Config JSON export/import backup (v1.6.0) */}
+      <Section title={t("configBackupTitle")} icon={<Download size={16} className="text-guard-green" />}>
+        <p className="text-xs leading-relaxed text-slate-500">{t("configBackupDesc")}</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={!connected || !cfg}
+            onClick={() => void exportConfigBackup()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-guard-green hover:text-guard-green disabled:opacity-40"
+          >
+            <Download size={14} />
+            {t("configExport")}
+          </button>
+          <button
+            type="button"
+            disabled={!connected}
+            onClick={() => void importConfigBackup()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-guard-green hover:text-guard-green disabled:opacity-40"
+          >
+            <Upload size={14} />
+            {t("configImport")}
+          </button>
+        </div>
+      </Section>
     </div>
   );
 }
@@ -549,7 +640,7 @@ export function PrivacyPanel() {
 }
 
 export function VaultPanel() {
-  const { t, quarantine } = useGuard();
+  const { t, quarantine, connected, pruneQuarantineNow } = useGuard();
   const [query, setQuery] = useState("");
   const [restoring, setRestoring] = useState<QuarantineEntry | null>(null);
   const [excluding, setExcluding] = useState<QuarantineEntry | null>(null);
@@ -571,7 +662,18 @@ export function VaultPanel() {
       <p className="text-sm text-slate-500">{t("vaultDesc")}</p>
       {quarantine.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs font-medium text-slate-500">{t("vaultCount", { n: quarantine.length })}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-slate-500">{t("vaultCount", { n: quarantine.length })}</span>
+            <button
+              type="button"
+              disabled={!connected}
+              onClick={() => void pruneQuarantineNow()}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 hover:border-guard-green hover:text-guard-green disabled:opacity-40"
+            >
+              <Trash2 size={12} />
+              {t("vaultPruneNow")}
+            </button>
+          </div>
           <label className="relative flex w-full max-w-sm items-center">
             <Search size={15} className="pointer-events-none absolute left-3 text-slate-400" />
             <input
@@ -1110,6 +1212,45 @@ export function ReportsPanel() {
       </Section>
 
       <Section title={t("reportsTitle")}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => void g.exportSecurityReport("html")}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:border-guard-green hover:text-guard-green"
+            >
+              <Download size={12} />
+              {t("exportHtml")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void g.exportSecurityReport("csv")}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:border-guard-green hover:text-guard-green"
+            >
+              <Download size={12} />
+              {t("exportCsv")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void g.exportSecurityReport("json")}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:border-guard-green hover:text-guard-green"
+            >
+              <Download size={12} />
+              {t("exportJson")}
+            </button>
+          </div>
+          {history.length > 0 && (
+            <button
+              type="button"
+              disabled={!connected}
+              onClick={() => void g.clearScanHistory()}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-500 hover:border-rose-300 hover:text-rose-600 disabled:opacity-40"
+            >
+              <Trash2 size={12} />
+              {t("clearHistory")}
+            </button>
+          )}
+        </div>
         {history.length === 0 ? (
           <div className="text-sm text-slate-400">{t("reportsEmpty")}</div>
         ) : (

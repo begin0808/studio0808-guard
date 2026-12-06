@@ -25,6 +25,7 @@ pub mod behavior_rules;
 pub mod cloud;
 pub mod document_inspect;
 pub mod hash_db;
+pub mod history_store;
 pub mod pe_heuristics;
 pub mod quarantine;
 pub mod scan_cache;
@@ -42,8 +43,9 @@ pub use behavior_rules::{
 
 pub use cloud::cloud_verdict_to_scan_verdict;
 pub use document_inspect::{
-    inspect_iso9660_bytes, inspect_ole2_macro_bytes, inspect_ooxml_member, inspect_pdf_bytes,
-    inspect_tar_bytes, is_iso9660_magic, is_ole2_magic, is_pdf_magic, is_tar_magic, OLE2_MAGIC,
+    inspect_gzip_bytes, inspect_iso9660_bytes, inspect_ole2_macro_bytes, inspect_ooxml_member,
+    inspect_pdf_bytes, inspect_tar_bytes, is_gzip_magic, is_iso9660_magic, is_ole2_magic,
+    is_pdf_magic, is_tar_magic, OLE2_MAGIC,
 };
 pub use hash_db::{
     decode_hex, encode_hex, hash_bytes, hash_reader, hash_reader_counted,
@@ -52,16 +54,17 @@ pub use hash_db::{
     EMPTY_FILE_SHA256, EMPTY_FILE_SHA256_HEX, HASH_READ_BUFFER_SIZE, MIN_BLOOM_ITEMS,
     PROTECTED_NEVER_MALICIOUS_SHA256,
 };
+pub use history_store::{ScanHistoryStore, MAX_SCAN_HISTORY_ROWS};
 pub use pe_heuristics::{
     analyze_pe_bytes, classify_score, is_pe_magic, shannon_entropy, HeuristicClassification,
     HeuristicSensitivity, PeHeuristicReport, SectionSummary, HIGH_ENTROPY_THRESHOLD,
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_WRITE, MIN_ENTROPY_SAMPLE_BYTES,
 };
 pub use quarantine::{
-    LocalExclusion, QuarantineConfig, QuarantineVault, RestoreCollisionPolicy, RestoreOptions,
-    RestoreResult, QUARANTINE_INDEX_FILENAME, S8Q_AUTH_TAG_LEN, S8Q_FILE_EXTENSION,
-    S8Q_FORMAT_VERSION, S8Q_HEADER_LEN, S8Q_MAGIC, S8Q_MIN_FILE_LEN, S8Q_NONCE_LEN,
-    VAULT_KEY_FILENAME,
+    LocalExclusion, QuarantineConfig, QuarantinePruneStats, QuarantineVault,
+    RestoreCollisionPolicy, RestoreOptions, RestoreResult, QUARANTINE_INDEX_FILENAME,
+    S8Q_AUTH_TAG_LEN, S8Q_FILE_EXTENSION, S8Q_FORMAT_VERSION, S8Q_HEADER_LEN, S8Q_MAGIC,
+    S8Q_MIN_FILE_LEN, S8Q_NONCE_LEN, VAULT_KEY_FILENAME,
 };
 pub use scan_cache::{CleanFileCache, MAX_CLEAN_CACHE_ENTRIES};
 pub use scanner::{

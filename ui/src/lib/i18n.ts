@@ -321,6 +321,31 @@ const zh = {
   startupWarn: "可疑指令",
   startupDanger: "惡意威脅",
   startupUnscanned: "僅指令檢查",
+
+  // Power/DND, Retention, Backup & Report Export (v1.6.0)
+  pauseOnBattery: "筆電使用電池時暫緩排程掃描",
+  pauseOnBatteryDesc: "偵測到未接電源時自動延後背景排程健檢，節省筆電電力（手動掃描與即時護盾不受影響）。",
+  dndFullscreen: "全螢幕遊戲／簡報免打擾模式",
+  dndFullscreenDesc: "偵測到全螢幕應用程式時自動靜音非緊急通知並暫緩排程掃描；真正攔截威脅仍會即時警示。",
+  vaultMaxDays: "隔離檔案自動保留天數（0 = 永久保留）",
+  vaultMaxDaysDesc: "超過此天數的舊隔離檔案將於背景自動清理（預設 30 天，上限 3650 天）",
+  vaultMaxSizeMb: "隔離保險箱容量上限 (MB，0 = 不限制)",
+  vaultMaxSizeMbDesc: "超過上限時自動由最舊項目開始清理，避免佔滿硬碟（預設 2048 MB）",
+  vaultPruneNow: "立即清理過期／超額項目",
+  vaultPrunedToast: "已清理 {n} 個隔離項目，釋放 {size}",
+  vaultPrunedNone: "目前沒有過期或超出容量上限的隔離項目",
+  configBackupTitle: "設定檔備份與還原",
+  configBackupDesc: "將排除清單、排程、護盾與安全上限匯出為 JSON 備份檔（自動遮罩私密金鑰），換機或重灌時一鍵還原。",
+  configExport: "匯出設定檔 (.json)",
+  configImport: "匯入設定檔 (.json)",
+  configExportedToast: "設定備份已匯出至 {path}",
+  configImportedToast: "設定備份已驗證並套用完成",
+  exportHtml: "匯出 HTML 報告",
+  exportCsv: "匯出 CSV",
+  exportJson: "匯出 JSON",
+  exportSuccessToast: "安全報告已儲存至 {path}",
+  clearHistory: "清除紀錄",
+  historyClearedToast: "已清除本機掃描歷史紀錄",
 };
 
 export type Dict = typeof zh;
@@ -633,6 +658,31 @@ const en: Dict = {
   startupWarn: "Suspicious",
   startupDanger: "Malicious",
   startupUnscanned: "Command only",
+
+  // Power/DND, Retention, Backup & Report Export (v1.6.0)
+  pauseOnBattery: "Pause scheduled scans on battery power",
+  pauseOnBatteryDesc: "Defers background scheduled health checks when running on laptop battery (manual scans and real-time shields stay active).",
+  dndFullscreen: "Fullscreen game / presentation Do-Not-Disturb",
+  dndFullscreenDesc: "Mutes non-urgent notifications and defers scheduled scans during fullscreen apps; real threats still alert immediately.",
+  vaultMaxDays: "Quarantine retention days (0 = keep forever)",
+  vaultMaxDaysDesc: "Automatically removes sealed items older than this many days (default 30, max 3650)",
+  vaultMaxSizeMb: "Quarantine storage cap (MB, 0 = unlimited)",
+  vaultMaxSizeMbDesc: "Prunes oldest quarantined entries once total vaulted size exceeds this cap (default 2048 MB)",
+  vaultPruneNow: "Prune expired / over-quota",
+  vaultPrunedToast: "Pruned {n} quarantined items, reclaimed {size}",
+  vaultPrunedNone: "No expired or over-quota quarantine items to clean",
+  configBackupTitle: "Configuration Backup & Restore",
+  configBackupDesc: "Export exclusions, schedule, shields, and safety limits to a JSON backup (private API keys stay redacted) for easy migration.",
+  configExport: "Export config (.json)",
+  configImport: "Import config (.json)",
+  configExportedToast: "Configuration backup saved to {path}",
+  configImportedToast: "Configuration backup validated and applied",
+  exportHtml: "Export HTML Report",
+  exportCsv: "Export CSV",
+  exportJson: "Export JSON",
+  exportSuccessToast: "Security report saved to {path}",
+  clearHistory: "Clear history",
+  historyClearedToast: "Cleared persisted scan history",
 };
 
 export const DICTS = { "zh-TW": zh, en } as const;

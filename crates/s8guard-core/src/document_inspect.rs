@@ -61,6 +61,12 @@ pub fn is_tar_magic(bytes: &[u8]) -> bool {
     bytes.len() >= 512 && bytes.get(257..262).is_some_and(|magic| magic == b"ustar")
 }
 
+/// Returns `true` if `bytes` begins with a GZIP deflate header (`1F 8B 08`).
+#[must_use]
+pub fn is_gzip_magic(bytes: &[u8]) -> bool {
+    bytes.len() >= 10 && bytes[0] == 0x1F && bytes[1] == 0x8B && bytes[2] == 0x08
+}
+
 /// Static heuristic check for high-confidence malicious PDF actions (`/OpenAction` +
 /// `/Launch` or dangerous `/JavaScript` sinks).
 #[must_use]
@@ -442,6 +448,73 @@ where
     Ok(())
 }
 
+/// Strictly bounded pure-memory GZIP / `.tar.gz` inspector with anti-gzip-bomb
+/// total-byte and expansion-ratio enforcement (`v1.6.0`).
+pub fn inspect_gzip_bytes<F>(
+    bytes: &[u8],
+    container_label: &str,
+    limits: &ArchiveLimits,
+    mut on_member: F,
+) -> Result<(), S8Error>
+where
+    F: FnMut(&str, &[u8]) -> Result<ArchiveTraversalAction, S8Error>,
+{
+    if !is_gzip_magic(bytes) {
+        return Ok(());
+    }
+
+    let compressed_len = (bytes.len() as u64).max(1);
+    let max_bytes = limits
+        .max_single_entry_bytes
+        .min(limits.max_total_extract_bytes);
+    let mut decoder = flate2::read::GzDecoder::new(Cursor::new(bytes));
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+
+    loop {
+        let n = match decoder.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => return Ok(()),
+        };
+        let next_len = (out.len() as u64).saturating_add(n as u64);
+        if next_len > max_bytes {
+            return Err(S8Error::ArchiveBombDetected {
+                reason: format!(
+                    "GZIP stream {container_label} exceeded extraction limit ({max_bytes} bytes)"
+                ),
+            });
+        }
+        if next_len >= limits.ratio_check_min_bytes
+            && next_len / compressed_len > limits.max_expansion_ratio
+        {
+            return Err(S8Error::ArchiveBombDetected {
+                reason: format!(
+                    "GZIP stream {container_label} exceeded expansion ratio ({}x > {}x)",
+                    next_len / compressed_len,
+                    limits.max_expansion_ratio
+                ),
+            });
+        }
+        if let Some(slice) = chunk.get(..n) {
+            out.extend_from_slice(slice);
+        }
+    }
+
+    if out.is_empty() {
+        return Ok(());
+    }
+
+    // Automatically chain into TAR inspection for `.tar.gz` / `.tgz` archives.
+    if is_tar_magic(&out) {
+        return inspect_tar_bytes(&out, container_label, limits, on_member);
+    }
+
+    let inner_label = format!("{container_label}!gunzip");
+    let _ = on_member(&inner_label, &out)?;
+    Ok(())
+}
+
 fn read_u32_le(buf: &[u8], offset: usize) -> Option<u32> {
     let slice = buf.get(offset..offset + 4)?;
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
@@ -584,5 +657,56 @@ mod tests {
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].0, "pkg.tar!nested/sample.txt");
         assert_eq!(seen[0].1, b"hello tar payload");
+    }
+
+    #[test]
+    fn gzip_inspector_unpacks_tar_gz_and_blocks_gzip_bomb() {
+        use std::io::Write;
+
+        let mut tar_buf = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_buf);
+            let data = b"nested tgz lure";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "drop/run.vbs", &data[..])
+                .expect("append");
+            builder.finish().expect("finish");
+        }
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&tar_buf).expect("gz write");
+        let tgz = enc.finish().expect("gz finish");
+        assert!(is_gzip_magic(&tgz));
+
+        let mut seen = Vec::new();
+        inspect_gzip_bytes(
+            &tgz,
+            "invoice.tar.gz",
+            &ArchiveLimits::default(),
+            |name, data| {
+                seen.push((name.to_string(), data.to_vec()));
+                Ok(ArchiveTraversalAction::Continue)
+            },
+        )
+        .expect("tgz inspect");
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, "invoice.tar.gz!drop/run.vbs");
+        assert_eq!(seen[0].1, b"nested tgz lure");
+
+        // High-ratio gzip bomb (12 MiB of zeroes exceeds the 10 MiB ratio-check threshold
+        // and compresses to ~12 KiB -> ~1000x ratio > 100x limit).
+        let mut bomb_enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        bomb_enc
+            .write_all(&vec![0u8; 12 * 1024 * 1024])
+            .expect("bomb write");
+        let bomb = bomb_enc.finish().expect("bomb finish");
+        let err = inspect_gzip_bytes(&bomb, "bomb.gz", &ArchiveLimits::default(), |_, _| {
+            Ok(ArchiveTraversalAction::Continue)
+        })
+        .expect_err("gzip bomb must be rejected");
+        assert!(matches!(err, S8Error::ArchiveBombDetected { .. }));
     }
 }

@@ -522,7 +522,8 @@
       <h1 data-i18n="pageTitle">版本功能與更新說明</h1>
       <p class="subtitle" data-i18n="pageSub">完整紀錄 Studio0808 Guard 每個正式版本的新增功能、介面優化與安全修正，方便快速掌握歷代演進。</p>
       <div class="ver-jumps" aria-label="快速跳至版本">
-        <a class="ver-jump latest" href="#v1.5.0" data-i18n="jumpLatest">v1.5.0（最新）</a>
+        <a class="ver-jump latest" href="#v1.6.0" data-i18n="jumpLatest">v1.6.0（最新）</a>
+        <a class="ver-jump" href="#v1.5.0">v1.5.0</a>
         <a class="ver-jump" href="#v1.4.0">v1.4.0</a>
         <a class="ver-jump" href="#v1.3.0">v1.3.0</a>
         <a class="ver-jump" href="#v1.2.0">v1.2.0</a>
@@ -532,12 +533,53 @@
     </section>
 
     <section class="timeline" aria-label="歷代版本紀錄">
+      <!-- v1.6.0 -->
+      <article id="v1.6.0" class="release-card is-latest">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v1.6.0</span>
+            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
+            <span class="rel-date" data-i18n="date160">2026 年 12 月 6 日</span>
+            <div class="rel-headline" data-i18n="hl160">掃描歷史持久化與報告匯出、筆電省電／全螢幕免打擾、設定備份、.tar.gz 防炸彈解包與隔離自動清理</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v1.6.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.6.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span class="rel-dl-text" data-i18n="dl160">下載 v1.6.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c160_1t">掃描歷史 SQLite 持久化 ＋ 一鍵匯出安全報告（HTML / CSV / JSON）</strong><span data-i18n="c160_1d">：背景服務自動將每次掃描紀錄寫入本機 SQLite 永久保存（最多 500 筆），並支援於「掃描與紀錄」一鍵匯出可列印 HTML、Excel 相容 CSV 或 JSON 稽核報告。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c160_2t">筆電省電與全螢幕遊戲／簡報免打擾模式</strong><span data-i18n="c160_2d">：原生偵測 Windows 電池供電與全螢幕應用狀態，自動暫緩背景排程掃描並靜音非緊急通知（高危威脅仍即時攔截與警示）。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c160_3t">設定檔 JSON 一鍵匯出與匯入備份</strong><span data-i18n="c160_3d">：在「防護設定」即可將排除清單、排程與安全上限備份成 JSON（自動遮罩私密金鑰），換機或重灌時經嚴格驗證一鍵還原。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-new" data-i18n="tagNew">新增</span>
+            <div class="change-body"><strong data-i18n="c160_4t">.gz／.tar.gz 純記憶體防炸彈解包 ＋ 隔離保險箱自動留存上限</strong><span data-i18n="c160_4d">：掃描引擎新增 GZIP 與 TAR.GZ 串流壓縮比防炸彈解包；隔離保險箱新增保留天數（預設 30 天）與容量上限（預設 2048 MB）自動／手動清理。</span></div>
+          </li>
+          <li class="change-item">
+            <span class="tag tag-fix" data-i18n="tagFix">修正</span>
+            <div class="change-body"><strong data-i18n="c160_5t">全面升級上游加密與核心相依套件（cargo audit 零漏洞）</strong><span data-i18n="c160_5d">：升級 wasmtime 48.0.11、rusqlite 0.43 與 ed25519-dalek 3.0，清零所有 RustSec 安全公告並使 CI 安全稽核全數綠燈。</span></div>
+          </li>
+        </ul>
+      </article>
+
       <!-- v1.5.0 -->
-      <article id="v1.5.0" class="release-card is-latest">
+      <article id="v1.5.0" class="release-card">
         <div class="rel-header">
           <div class="rel-title-group">
             <span class="rel-ver">v1.5.0</span>
-            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
             <span class="rel-date" data-i18n="date150">2026 年 12 月 6 日</span>
             <div class="rel-headline" data-i18n="hl150">開機自動更新病毒碼、增量掃描快取、勒索凍結處置彈窗、開機啟動項清查與 Office/PDF/ISO 深度剖析</div>
           </div>
@@ -798,10 +840,24 @@
         backHome: "Back to Homepage",
         pageTitle: "Release Notes & Changelog",
         pageSub: "Full history of new features, UI improvements, and security fixes across every official Studio0808 Guard release.",
-        jumpLatest: "v1.5.0 (Latest)",
+        jumpLatest: "v1.6.0 (Latest)",
         latestBadge: "Latest",
         tagNew: "New",
         tagImp: "Improved",
+        tagFix: "Fixed",
+        date160: "Dec 6, 2026",
+        hl160: "Durable Scan History & Report Export, Battery/Fullscreen DND, Config Backup, .tar.gz Unpacking & Vault Retention",
+        dl160: "Download v1.6.0 Installer",
+        c160_1t: "SQLite Scan History & One-Click Report Export (HTML / CSV / JSON)",
+        c160_1d: ": Daemon persists up to 500 completed scan summaries durably in SQLite and lets you export printable HTML, Excel-safe CSV, or JSON audit reports in one click.",
+        c160_2t: "Laptop Battery-Saver & Fullscreen Do-Not-Disturb",
+        c160_2d: ": Native Win32 battery and fullscreen detection automatically defers scheduled scans and mutes non-urgent Toast alerts during games or presentations while still alerting on real threats.",
+        c160_3t: "One-Click JSON Configuration Backup & Restore",
+        c160_3d: ": Export exclusions, schedule, shields, and safety limits to a redacted JSON backup and restore them cleanly on a new machine with full schema validation.",
+        c160_4t: ".gz / .tar.gz Anti-Bomb Unpacking & Vault Auto-Retention",
+        c160_4d: ": Added pure-memory GZIP and TAR.GZ unpacking with expansion-ratio bomb guards, plus automatic/manual quarantine retention pruning (default 30 days / 2048 MB).",
+        c160_5t: "Core Security Dependency Upgrades (Zero cargo-audit Advisories)",
+        c160_5d: ": Upgraded wasmtime 48.0.11, rusqlite 0.43, and ed25519-dalek 3.0 to clear all RustSec advisories across the workspace.",
         date150: "Dec 6, 2026",
         hl150: "Startup Auto-Update, Clean-File Scan Cache, Frozen Process Modal, Startup Audit & Office/PDF/ISO Deep Inspection",
         dl150: "Download v1.5.0 Installer",

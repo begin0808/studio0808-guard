@@ -30,6 +30,10 @@ pub struct DaemonStatus {
     pub canary_shield_active: bool,
     #[serde(default)]
     pub usb_shield_active: bool,
+    #[serde(default)]
+    pub host_on_battery: bool,
+    #[serde(default)]
+    pub host_fullscreen_busy: bool,
     pub uptime_seconds: u64,
 }
 
@@ -95,6 +99,11 @@ pub enum IpcRequest {
         quarantine_image: bool,
     },
     AuditStartupItems,
+    ListScanHistory {
+        limit: u32,
+    },
+    ClearScanHistory,
+    PruneQuarantine,
     GetConfig,
     UpdateConfig {
         config: AppConfig,
@@ -146,6 +155,13 @@ pub enum IpcResponse {
     },
     StartupAudit {
         items: Vec<StartupAuditItem>,
+    },
+    ScanHistory {
+        entries: Vec<ScanSummary>,
+    },
+    QuarantinePruned {
+        removed_count: u64,
+        reclaimed_bytes: u64,
     },
     Config(AppConfig),
     Ack,

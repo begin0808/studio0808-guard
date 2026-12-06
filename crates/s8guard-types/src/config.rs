@@ -35,6 +35,14 @@ pub const DEFAULT_SCHEDULED_SCAN_INTERVAL_DAYS: u8 = 7;
 pub const MAX_SCHEDULED_SCAN_INTERVAL_DAYS: u8 = 30;
 /// Default local hour for scheduled automatic quick scans (03:00).
 pub const DEFAULT_SCHEDULED_SCAN_HOUR: u8 = 3;
+/// Default quarantine retention period in days (`0` = keep indefinitely, `v1.6.0`).
+pub const DEFAULT_QUARANTINE_MAX_DAYS: u16 = 30;
+/// Maximum configurable quarantine retention period in days.
+pub const MAX_QUARANTINE_DAYS: u16 = 3650;
+/// Default maximum cumulative quarantine vault size in MiB (`0` = unlimited, `v1.6.0`).
+pub const DEFAULT_QUARANTINE_MAX_SIZE_MB: u64 = 2048;
+/// Maximum configurable quarantine vault size cap in MiB.
+pub const MAX_QUARANTINE_SIZE_MB: u64 = 65_536;
 
 /// Global configuration for Studio0808 Guard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +81,18 @@ pub struct AppConfig {
     /// Local wall-clock hour (`0..=23`) to trigger scheduled quick scans (default `3` = 03:00).
     #[serde(default = "default_scheduled_scan_hour")]
     pub scheduled_scan_hour: u8,
+    /// Defer scheduled quick scans while running on laptop battery power (default `true`, `v1.6.0`).
+    #[serde(default = "default_true")]
+    pub pause_scheduled_on_battery: bool,
+    /// Suppress non-urgent Toast alerts and defer scheduled scans during fullscreen games/presentations (default `true`, `v1.6.0`).
+    #[serde(default = "default_true")]
+    pub dnd_fullscreen_enabled: bool,
+    /// Automatically delete quarantined files older than N days (`0` = never expire, default `30`, `v1.6.0`).
+    #[serde(default = "default_quarantine_max_days")]
+    pub quarantine_max_days: u16,
+    /// Automatically prune oldest quarantined files when vault exceeds N MiB (`0` = unlimited, default `2048`, `v1.6.0`).
+    #[serde(default = "default_quarantine_max_size_mb")]
+    pub quarantine_max_size_mb: u64,
     /// Cloud SHA-256 reputation lookup endpoint URL.
     pub cloud_endpoint_url: String,
     /// Signed update manifest URL.
@@ -149,12 +169,24 @@ fn default_usb_shield_enabled() -> bool {
     true
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn default_scheduled_scan_interval_days() -> u8 {
     DEFAULT_SCHEDULED_SCAN_INTERVAL_DAYS
 }
 
 fn default_scheduled_scan_hour() -> u8 {
     DEFAULT_SCHEDULED_SCAN_HOUR
+}
+
+fn default_quarantine_max_days() -> u16 {
+    DEFAULT_QUARANTINE_MAX_DAYS
+}
+
+fn default_quarantine_max_size_mb() -> u64 {
+    DEFAULT_QUARANTINE_MAX_SIZE_MB
 }
 
 impl Default for AppConfig {
@@ -174,6 +206,10 @@ impl Default for AppConfig {
             scheduled_scan_enabled: false,
             scheduled_scan_interval_days: DEFAULT_SCHEDULED_SCAN_INTERVAL_DAYS,
             scheduled_scan_hour: DEFAULT_SCHEDULED_SCAN_HOUR,
+            pause_scheduled_on_battery: true,
+            dnd_fullscreen_enabled: true,
+            quarantine_max_days: DEFAULT_QUARANTINE_MAX_DAYS,
+            quarantine_max_size_mb: DEFAULT_QUARANTINE_MAX_SIZE_MB,
             cloud_endpoint_url: "https://api.studio0808.dev/guard/v1/reputation".to_string(),
             update_manifest_url: "https://begin0808.github.io/studio0808-guard/guard/manifest.json"
                 .to_string(),
@@ -247,6 +283,20 @@ impl AppConfig {
             return Err(S8Error::InvalidConfig(format!(
                 "scheduled_scan_hour must be between 0 and 23, got {}",
                 self.scheduled_scan_hour
+            )));
+        }
+
+        if self.quarantine_max_days > MAX_QUARANTINE_DAYS {
+            return Err(S8Error::InvalidConfig(format!(
+                "quarantine_max_days must be between 0 and {MAX_QUARANTINE_DAYS}, got {}",
+                self.quarantine_max_days
+            )));
+        }
+
+        if self.quarantine_max_size_mb > MAX_QUARANTINE_SIZE_MB {
+            return Err(S8Error::InvalidConfig(format!(
+                "quarantine_max_size_mb must be between 0 and {MAX_QUARANTINE_SIZE_MB}, got {}",
+                self.quarantine_max_size_mb
             )));
         }
 

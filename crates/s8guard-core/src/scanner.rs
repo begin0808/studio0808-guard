@@ -39,8 +39,9 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use crate::document_inspect::{
-    inspect_iso9660_bytes, inspect_ole2_macro_bytes, inspect_ooxml_member, inspect_pdf_bytes,
-    inspect_tar_bytes, is_iso9660_magic, is_ole2_magic, is_pdf_magic, is_tar_magic,
+    inspect_gzip_bytes, inspect_iso9660_bytes, inspect_ole2_macro_bytes, inspect_ooxml_member,
+    inspect_pdf_bytes, inspect_tar_bytes, is_gzip_magic, is_iso9660_magic, is_ole2_magic,
+    is_pdf_magic, is_tar_magic,
 };
 use crate::hash_db::{
     hash_bytes, HashLookupOutcome, Sha256Digest, SignatureHashStore, HASH_READ_BUFFER_SIZE,
@@ -1078,8 +1079,8 @@ fn analyze_content_stage3(
         }
     }
 
-    // 3.1b Pure-memory ISO 9660 & POSIX TAR phishing container inspection.
-    if is_iso9660_magic(bytes) || is_tar_magic(bytes) {
+    // 3.1b Pure-memory ISO 9660, POSIX TAR & GZIP/.tar.gz phishing container inspection.
+    if is_iso9660_magic(bytes) || is_tar_magic(bytes) || is_gzip_magic(bytes) {
         let limits = ArchiveLimits::from_config(&snap.config);
         let mut container_malicious: Option<ScanVerdict> = None;
 
@@ -1120,6 +1121,8 @@ fn analyze_content_stage3(
 
         let container_res = if is_iso9660_magic(bytes) {
             inspect_iso9660_bytes(bytes, display_label, &limits, &mut handle_member)
+        } else if is_gzip_magic(bytes) {
+            inspect_gzip_bytes(bytes, display_label, &limits, &mut handle_member)
         } else {
             inspect_tar_bytes(bytes, display_label, &limits, &mut handle_member)
         };

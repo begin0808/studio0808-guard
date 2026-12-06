@@ -626,7 +626,9 @@ async fn quarantine_and_config_lifecycle_plus_offline_update_block() {
 #[tokio::test]
 async fn signed_online_update_hot_reload_and_scheduler_respect_offline_mode() {
     let tmp = tempdir().expect("tempdir");
-    let signing_key = SigningKey::generate(&mut OsRng);
+    let mut seed = [0u8; 32];
+    rand_core::RngCore::fill_bytes(&mut OsRng, &mut seed);
+    let signing_key = SigningKey::from_bytes(&seed);
     let verifying_key = signing_key.verifying_key();
 
     // Create a harmless target file whose SHA-256 will be listed ONLY in the v2026120401 update.

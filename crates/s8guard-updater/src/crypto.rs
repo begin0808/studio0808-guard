@@ -64,7 +64,10 @@ impl GeneratedKeypair {
     /// Generates a fresh Ed25519 keypair from the operating system CSPRNG (`OsRng`).
     #[must_use]
     pub fn generate() -> Self {
-        let signing_key = SigningKey::generate(&mut OsRng);
+        use rand_core::RngCore;
+        let mut seed = Zeroizing::new([0u8; 32]);
+        OsRng.fill_bytes(&mut *seed);
+        let signing_key = SigningKey::from_bytes(&seed);
         let verifying_key = signing_key.verifying_key();
         Self {
             signing_key,

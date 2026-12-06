@@ -13,10 +13,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, isTauri, onConnection, onDaemonEvent, onScanRequest, onTrayAction, toUiError } from "../lib/ipc";
 import { translate, type DictKey, type Lang } from "../lib/i18n";
-import { localizeDaemonMessage, localizeShieldAlert, safeDisplay, threatName, verdictClass } from "../lib/format";
+import { formatBytes, localizeDaemonMessage, localizeShieldAlert, safeDisplay, threatName, verdictClass } from "../lib/format";
+import { buildSecurityReportCsv, buildSecurityReportHtml, buildSecurityReportJson } from "../lib/reports";
 import type {
   AppConfig,
   AppUpdateOutcome,
@@ -136,6 +137,11 @@ interface GuardActions {
   terminateFrozenProcess: (pid: number, quarantineImage?: boolean) => Promise<boolean>;
   runStartupAudit: () => Promise<void>;
   quarantineDirectFile: (path: string, threat: string) => Promise<boolean>;
+  clearScanHistory: () => Promise<void>;
+  pruneQuarantineNow: () => Promise<void>;
+  exportSecurityReport: (fmt: "html" | "csv" | "json") => Promise<void>;
+  exportConfigBackup: () => Promise<void>;
+  importConfigBackup: () => Promise<void>;
   openReleaseUrl: (url: string) => Promise<void>;
   launchDaemon: () => Promise<void>;
   toast: (tone: ToastTone, text: string) => void;
@@ -332,10 +338,30 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshHistory = useCallback(async () => {
+    try {
+      const remote = await api.listScanHistory(100);
+      if (remote.length > 0) {
+        setHistory((local) => {
+          const byId = new Map<string, ScanSummary>();
+          for (const item of remote) byId.set(item.job_id, item);
+          for (const item of local) {
+            if (!byId.has(item.job_id)) byId.set(item.job_id, item);
+          }
+          return Array.from(byId.values())
+            .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at))
+            .slice(0, 100);
+        });
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const refreshAll = useCallback(async () => {
     await refreshStatus();
-    await Promise.all([refreshConfig(), refreshQuarantine(), refreshFrozenProcesses()]);
-  }, [refreshStatus, refreshConfig, refreshQuarantine, refreshFrozenProcesses]);
+    await Promise.all([refreshConfig(), refreshQuarantine(), refreshFrozenProcesses(), refreshHistory()]);
+  }, [refreshStatus, refreshConfig, refreshQuarantine, refreshFrozenProcesses, refreshHistory]);
 
   // ---- daemon push events ----------------------------------------------------
   const handleEvent = useCallback(
@@ -894,6 +920,112 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     [toast, toastError],
   );
 
+  const clearScanHistory = useCallback(async () => {
+    try {
+      await api.clearScanHistory();
+      setHistory([]);
+      save(KEYS.history, []);
+      toast("info", tNow("historyClearedToast"));
+    } catch (err) {
+      toastError(err);
+    }
+  }, [toast, toastError]);
+
+  const pruneQuarantineNow = useCallback(async () => {
+    try {
+      const res = await api.pruneQuarantine();
+      if (res.removedCount > 0) {
+        toast("success", tNow("vaultPrunedToast", { n: res.removedCount, size: formatBytes(res.reclaimedBytes) }));
+        await refreshQuarantine();
+      } else {
+        toast("info", tNow("vaultPrunedNone"));
+      }
+    } catch (err) {
+      toastError(err);
+    }
+  }, [refreshQuarantine, toast, toastError]);
+
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const quarantineRef = useRef(quarantine);
+  quarantineRef.current = quarantine;
+  const startupItemsRef = useRef(startupItems);
+  startupItemsRef.current = startupItems;
+
+  const exportSecurityReport = useCallback(
+    async (fmt: "html" | "csv" | "json") => {
+      try {
+        const stamp = new Date().toISOString().slice(0, 10);
+        const target = await saveDialog({
+          defaultPath: `Studio0808-Guard-Report-${stamp}.${fmt}`,
+          filters: [{ name: fmt.toUpperCase(), extensions: [fmt] }],
+        });
+        if (!target) return;
+        const payload = {
+          generatedAt: new Date().toISOString(),
+          appVersion: statusRef.current?.version ?? "1.6.0",
+          lang: langRef.current,
+          status: statusRef.current,
+          history: historyRef.current,
+          threats: threatsRef.current,
+          quarantine: quarantineRef.current,
+          startupItems: startupItemsRef.current,
+        };
+        const content =
+          fmt === "html"
+            ? buildSecurityReportHtml(payload)
+            : fmt === "csv"
+              ? buildSecurityReportCsv(payload.history, payload.lang)
+              : buildSecurityReportJson(payload);
+        await api.saveTextExport(target, content);
+        toast("success", tNow("exportSuccessToast", { path: safeDisplay(target) }));
+      } catch (err) {
+        toastError(err);
+      }
+    },
+    [toast, toastError],
+  );
+
+  const exportConfigBackup = useCallback(async () => {
+    const base = configRef.current;
+    if (!base) {
+      toast("error", tNow("statusDisconnected"));
+      return;
+    }
+    try {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const target = await saveDialog({
+        defaultPath: `Studio0808-Guard-Config-${stamp}.json`,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!target) return;
+      await api.saveTextExport(target, JSON.stringify(base, null, 2));
+      toast("success", tNow("configExportedToast", { path: safeDisplay(target) }));
+    } catch (err) {
+      toastError(err);
+    }
+  }, [toast, toastError]);
+
+  const importConfigBackup = useCallback(async () => {
+    try {
+      const picked = await openDialog({
+        directory: false,
+        multiple: false,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+        title: tNow("configImport"),
+      });
+      const file = Array.isArray(picked) ? (picked[0] ?? null) : picked;
+      if (!file) return;
+      const parsed = await api.readConfigBackup(file);
+      const ok = await saveConfig(parsed);
+      if (ok) toast("success", tNow("configImportedToast"));
+    } catch (err) {
+      toastError(err);
+    }
+  }, [saveConfig, toast, toastError]);
+
   const openReleaseUrl = useCallback(
     async (url: string) => {
       try {
@@ -1034,6 +1166,11 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     terminateFrozenProcess,
     runStartupAudit,
     quarantineDirectFile,
+    clearScanHistory,
+    pruneQuarantineNow,
+    exportSecurityReport,
+    exportConfigBackup,
+    importConfigBackup,
     openReleaseUrl,
     launchDaemon,
     toast,

@@ -8,8 +8,8 @@
 use std::sync::{Arc, Mutex};
 
 use s8guard_types::{
-    AppConfig, DaemonStatus, FrozenProcessInfo, IpcRequest, IpcResponse, QuarantineEntry, ScanType,
-    StartupAuditItem,
+    AppConfig, DaemonStatus, FrozenProcessInfo, IpcRequest, IpcResponse, QuarantineEntry,
+    ScanSummary, ScanType, StartupAuditItem,
 };
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -110,6 +110,13 @@ pub struct FrozenDispositionOutcome {
     pub quarantined: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarantinePruneOutcome {
+    pub removed_count: u64,
+    pub reclaimed_bytes: u64,
+}
+
 fn unexpected(expected: &str, actual: &IpcResponse) -> UiError {
     let tag = serde_json::to_value(actual)
         .ok()
@@ -130,7 +137,10 @@ pub fn connection_state(bridge: State<'_, Bridge>) -> ConnectionState {
 #[tauri::command]
 pub async fn get_status(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<DaemonStatus> {
     match bridge.request(&app, IpcRequest::GetStatus).await? {
-        IpcResponse::Status(status) => Ok(status),
+        IpcResponse::Status(status) => {
+            crate::tray::update_fullscreen_busy(status.host_fullscreen_busy);
+            Ok(status)
+        }
         other => Err(unexpected("Status", &other)),
     }
 }
@@ -138,7 +148,10 @@ pub async fn get_status(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<D
 #[tauri::command]
 pub async fn get_config(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<AppConfig> {
     match bridge.request(&app, IpcRequest::GetConfig).await? {
-        IpcResponse::Config(cfg) => Ok(cfg),
+        IpcResponse::Config(cfg) => {
+            crate::tray::update_dnd_enabled(cfg.dnd_fullscreen_enabled);
+            Ok(cfg)
+        }
         other => Err(unexpected("Config", &other)),
     }
 }
@@ -159,7 +172,10 @@ pub async fn update_config(
         )
         .await?
     {
-        IpcResponse::Ack => Ok(config),
+        IpcResponse::Ack => {
+            crate::tray::update_dnd_enabled(config.dnd_fullscreen_enabled);
+            Ok(config)
+        }
         other => Err(unexpected("Ack", &other)),
     }
 }
@@ -420,6 +436,108 @@ pub async fn audit_startup_items(
         IpcResponse::StartupAudit { items } => Ok(items),
         other => Err(unexpected("StartupAudit", &other)),
     }
+}
+
+#[tauri::command]
+pub async fn list_scan_history(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    limit: Option<u32>,
+) -> UiResult<Vec<ScanSummary>> {
+    let cap = limit.unwrap_or(100).clamp(1, 500);
+    match bridge
+        .request(&app, IpcRequest::ListScanHistory { limit: cap })
+        .await?
+    {
+        IpcResponse::ScanHistory { entries } => Ok(entries),
+        other => Err(unexpected("ScanHistory", &other)),
+    }
+}
+
+#[tauri::command]
+pub async fn clear_scan_history(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<()> {
+    match bridge.request(&app, IpcRequest::ClearScanHistory).await? {
+        IpcResponse::Ack => Ok(()),
+        other => Err(unexpected("Ack", &other)),
+    }
+}
+
+#[tauri::command]
+pub async fn prune_quarantine(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<QuarantinePruneOutcome> {
+    match bridge.request(&app, IpcRequest::PruneQuarantine).await? {
+        IpcResponse::QuarantinePruned {
+            removed_count,
+            reclaimed_bytes,
+        } => Ok(QuarantinePruneOutcome {
+            removed_count,
+            reclaimed_bytes,
+        }),
+        other => Err(unexpected("QuarantinePruned", &other)),
+    }
+}
+
+/// Safely exports a security report or configuration backup to a user-selected
+/// local `.html`, `.csv`, or `.json` file (strictly bounded to 4 MiB).
+#[tauri::command]
+pub fn save_text_export(path: String, content: String) -> UiResult<()> {
+    const MAX_EXPORT_BYTES: usize = 4 * 1024 * 1024;
+    if content.len() > MAX_EXPORT_BYTES {
+        return Err(UiError::InvalidInput(
+            "export payload exceeds 4 MiB limit".to_string(),
+        ));
+    }
+    let target = validate_local_path(&path)?;
+    let ext = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "html" | "csv" | "json") {
+        return Err(UiError::InvalidInput(
+            "only .html, .csv, and .json exports are allowed".to_string(),
+        ));
+    }
+    std::fs::write(&target, content.as_bytes())
+        .map_err(|err| UiError::Protocol(format!("failed to write export file: {err}")))?;
+    Ok(())
+}
+
+/// Reads and strictly validates a user-selected JSON configuration backup file
+/// (bounded to 256 KiB) before the frontend applies it through `update_config`.
+#[tauri::command]
+pub fn read_config_backup(path: String) -> UiResult<AppConfig> {
+    use std::io::Read;
+    const MAX_CONFIG_BACKUP_BYTES: u64 = 256 * 1024;
+
+    let target = validate_local_path(&path)?;
+    let ext = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if ext != "json" {
+        return Err(UiError::InvalidInput(
+            "configuration backup must be a .json file".to_string(),
+        ));
+    }
+    let file = std::fs::File::open(&target)
+        .map_err(|err| UiError::Protocol(format!("failed to open backup file: {err}")))?;
+    let mut raw = Vec::new();
+    file.take(MAX_CONFIG_BACKUP_BYTES.saturating_add(1))
+        .read_to_end(&mut raw)
+        .map_err(|err| UiError::Protocol(format!("failed to read backup file: {err}")))?;
+    if (raw.len() as u64) > MAX_CONFIG_BACKUP_BYTES {
+        return Err(UiError::InvalidInput(
+            "backup file exceeds 256 KiB limit".to_string(),
+        ));
+    }
+    let cfg: AppConfig = serde_json::from_slice(&raw)
+        .map_err(|err| UiError::InvalidInput(format!("invalid backup JSON: {err}")))?;
+    cfg.validate()?;
+    Ok(cfg)
 }
 
 /// Checks GitHub Releases (through `s8guard-daemon`, strictly honouring

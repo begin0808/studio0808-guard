@@ -198,6 +198,15 @@ impl RestoreOptions {
     }
 }
 
+/// Summary of entries removed during automatic quarantine retention pruning (`v1.6.0`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QuarantinePruneStats {
+    /// Number of expired or over-quota vault entries permanently deleted.
+    pub removed_count: u64,
+    /// Total original bytes reclaimed by deleting those entries.
+    pub reclaimed_bytes: u64,
+}
+
 /// Result returned when [`QuarantineVault::restore_file`] succeeds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreResult {
@@ -693,6 +702,65 @@ impl QuarantineVault {
             original_path: original_path.map(Path::to_path_buf),
             added_at,
         })
+    }
+
+    /// Enforces retention age (`max_days`, `0` = unlimited) and cumulative disk quota
+    /// (`max_size_mb`, `0` = unlimited), deleting the oldest entries first via
+    /// [`Self::delete_entry`].
+    pub fn prune_by_retention(
+        &self,
+        max_days: u16,
+        max_size_mb: u64,
+    ) -> Result<QuarantinePruneStats, S8Error> {
+        if max_days == 0 && max_size_mb == 0 {
+            return Ok(QuarantinePruneStats::default());
+        }
+
+        let mut entries = self.list_entries()?;
+        entries.reverse();
+
+        let mut stats = QuarantinePruneStats::default();
+        let cutoff = if max_days > 0 {
+            Some(Utc::now() - chrono::Duration::days(i64::from(max_days)))
+        } else {
+            None
+        };
+
+        let mut survivors = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let expired = cutoff.is_some_and(|c| entry.quarantined_at < c);
+            if expired {
+                if self.delete_entry(entry.id).is_ok() {
+                    stats.removed_count = stats.removed_count.saturating_add(1);
+                    stats.reclaimed_bytes = stats
+                        .reclaimed_bytes
+                        .saturating_add(entry.original_size_bytes);
+                }
+            } else {
+                survivors.push(entry);
+            }
+        }
+
+        if max_size_mb > 0 {
+            let max_bytes = max_size_mb.saturating_mul(1024 * 1024);
+            let mut total_bytes: u64 = survivors
+                .iter()
+                .fold(0u64, |acc, e| acc.saturating_add(e.original_size_bytes));
+            for entry in survivors {
+                if total_bytes <= max_bytes {
+                    break;
+                }
+                if self.delete_entry(entry.id).is_ok() {
+                    total_bytes = total_bytes.saturating_sub(entry.original_size_bytes);
+                    stats.removed_count = stats.removed_count.saturating_add(1);
+                    stats.reclaimed_bytes = stats
+                        .reclaimed_bytes
+                        .saturating_add(entry.original_size_bytes);
+                }
+            }
+        }
+
+        Ok(stats)
     }
 
     /// Removes a SHA-256 digest from the Local Exclusions store.

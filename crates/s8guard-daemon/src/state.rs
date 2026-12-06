@@ -14,8 +14,8 @@ use chrono::{DateTime, Local, Timelike, Utc};
 use s8guard_cloud::{CloudClientOptions, CloudReputationClient};
 use s8guard_core::{
     decode_hex, CleanFileCache, CloudReputationProvider, DirectoryScanOptions, EngineSnapshot,
-    QuarantineConfig, QuarantineVault, RestoreOptions, ScanEngine, SignatureHashStore, YaraEngine,
-    YaraRuleSource, BUILTIN_YARA_RULES,
+    QuarantineConfig, QuarantineVault, RestoreOptions, ScanEngine, ScanHistoryStore,
+    SignatureHashStore, YaraEngine, YaraRuleSource, BUILTIN_YARA_RULES,
 };
 use s8guard_pal::PlatformSecurity;
 use s8guard_types::{
@@ -171,6 +171,7 @@ pub struct DaemonState {
     shields: Arc<ShieldManager>,
     cloud: Arc<CloudReputationClient>,
     clean_cache: Option<Arc<CleanFileCache>>,
+    history_store: Option<Arc<ScanHistoryStore>>,
 }
 
 impl DaemonState {
@@ -275,6 +276,18 @@ impl DaemonState {
             }
         };
 
+        let history_store_path = paths.db_dir.join("scan_history.sqlite");
+        let history_store = match ScanHistoryStore::open(&history_store_path) {
+            Ok(store) => Some(Arc::new(store)),
+            Err(err) => {
+                warn!(
+                    error = %err,
+                    "scan history SQLite store unavailable; continuing without durable history"
+                );
+                None
+            }
+        };
+
         let mut snapshot = EngineSnapshot::new(hash_store, yara_engine, config.clone())?
             .with_cloud_provider(Arc::clone(&cloud) as Arc<dyn CloudReputationProvider>);
         if let Some(ref cache) = clean_cache {
@@ -312,6 +325,7 @@ impl DaemonState {
             shields,
             cloud,
             clean_cache,
+            history_store,
         }))
     }
 
@@ -443,6 +457,7 @@ impl DaemonState {
     pub fn build_status(&self) -> Result<DaemonStatus, S8Error> {
         let cfg = self.current_config()?;
         let shield_status = self.shields.status();
+        let (host_on_battery, host_fullscreen_busy) = query_host_env();
         Ok(DaemonStatus {
             version: env!("CARGO_PKG_VERSION").to_string(),
             db_version: self.db_version.load(Ordering::Acquire),
@@ -452,6 +467,8 @@ impl DaemonState {
             realtime_shield_active: shield_status.realtime_active,
             canary_shield_active: shield_status.canary_active,
             usb_shield_active: shield_status.usb_active,
+            host_on_battery,
+            host_fullscreen_busy,
             uptime_seconds: self.started_at.elapsed().as_secs(),
         })
     }
@@ -721,6 +738,44 @@ impl DaemonState {
                 }
             }
 
+            IpcRequest::ListScanHistory { limit } => {
+                let entries = match &self.history_store {
+                    Some(store) => {
+                        let store = Arc::clone(store);
+                        let cap = usize::try_from(limit).unwrap_or(100);
+                        tokio::task::spawn_blocking(move || store.list(cap))
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .unwrap_or_default()
+                    }
+                    None => Vec::new(),
+                };
+                DispatchOutcome {
+                    response: IpcResponse::ScanHistory { entries },
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ClearScanHistory => {
+                if let Some(store) = &self.history_store {
+                    let store = Arc::clone(store);
+                    let _ = tokio::task::spawn_blocking(move || store.clear()).await;
+                }
+                DispatchOutcome {
+                    response: IpcResponse::Ack,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::PruneQuarantine => {
+                let resp = self.execute_prune_quarantine().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
             IpcRequest::GetConfig => match self.current_config() {
                 // FC-11: BYOK API keys never leave the daemon; clients see a placeholder.
                 Ok(cfg) => DispatchOutcome {
@@ -754,6 +809,48 @@ impl DaemonState {
         }
         info!("starting scheduled background signature update check");
         let _ = self.execute_update_check(true).await;
+        let _ = self.execute_prune_quarantine().await;
+    }
+
+    async fn execute_prune_quarantine(self: &Arc<Self>) -> IpcResponse {
+        let Ok(cfg) = self.current_config() else {
+            return IpcResponse::QuarantinePruned {
+                removed_count: 0,
+                reclaimed_bytes: 0,
+            };
+        };
+        if cfg.quarantine_max_days == 0 && cfg.quarantine_max_size_mb == 0 {
+            return IpcResponse::QuarantinePruned {
+                removed_count: 0,
+                reclaimed_bytes: 0,
+            };
+        }
+        let vault = Arc::clone(&self.quarantine);
+        let max_days = cfg.quarantine_max_days;
+        let max_size_mb = cfg.quarantine_max_size_mb;
+        match tokio::task::spawn_blocking(move || vault.prune_by_retention(max_days, max_size_mb))
+            .await
+        {
+            Ok(Ok(stats)) => {
+                if stats.removed_count > 0 {
+                    info!(
+                        removed = stats.removed_count,
+                        reclaimed_bytes = stats.reclaimed_bytes,
+                        "pruned expired/over-quota quarantine entries"
+                    );
+                }
+                IpcResponse::QuarantinePruned {
+                    removed_count: stats.removed_count,
+                    reclaimed_bytes: stats.reclaimed_bytes,
+                }
+            }
+            Ok(Err(err)) => IpcResponse::Error {
+                message: err.to_string(),
+            },
+            Err(err) => IpcResponse::Error {
+                message: format!("quarantine prune task failed: {err}"),
+            },
+        }
     }
 
     /// Checks whether a user-configured scheduled quick scan is due at the
@@ -771,6 +868,15 @@ impl DaemonState {
         }
         if self.jobs.active_count() > 0 {
             debug!("scheduled quick scan deferred because another scan is already active");
+            return;
+        }
+        let (on_battery, fullscreen_busy) = query_host_env();
+        if cfg.pause_scheduled_on_battery && on_battery {
+            debug!("scheduled quick scan deferred because host is running on battery power");
+            return;
+        }
+        if cfg.dnd_fullscreen_enabled && fullscreen_busy {
+            debug!("scheduled quick scan deferred because a fullscreen app is active");
             return;
         }
         let targets = match resolve_scan_targets(&[], ScanType::Quick) {
@@ -1589,6 +1695,11 @@ fn run_scan_job_blocking(
                 duration_ms = done.summary.duration_ms,
                 "scan job finished"
             );
+            if let Some(ref store) = state.history_store {
+                if let Err(err) = store.record(&done.summary) {
+                    warn!(error = %err, "failed to persist completed scan summary");
+                }
+            }
             state.publish_event(IpcEvent::ScanCompleted {
                 summary: done.summary,
             });
@@ -1668,6 +1779,17 @@ pub(crate) fn is_scheduled_scan_due(
             elapsed_days >= i64::from(cfg.scheduled_scan_interval_days.max(1))
         }
     }
+}
+
+#[cfg(windows)]
+fn query_host_env() -> (bool, bool) {
+    let env = s8guard_pal_win::query_host_environment();
+    (env.on_battery, env.fullscreen_busy)
+}
+
+#[cfg(not(windows))]
+fn query_host_env() -> (bool, bool) {
+    (false, false)
 }
 
 #[cfg(windows)]

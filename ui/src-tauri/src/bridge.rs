@@ -249,6 +249,7 @@ fn handle_tray_and_notifications(app: &AppHandle, ev: &s8guard_types::IpcEvent) 
             tray::show_native_notification(
                 "Studio0808 Guard — 偵測到威脅",
                 &format!("掃描發現異常項目「{name}」，請立即開啟視窗處理。"),
+                true,
             );
             true
         }
@@ -261,6 +262,7 @@ fn handle_tray_and_notifications(app: &AppHandle, ev: &s8guard_types::IpcEvent) 
                         "共掃描 {} 個檔案，發現 {} 個惡意威脅、{} 個可疑項目。",
                         summary.scanned_files, summary.threats_found, summary.suspicious_found
                     ),
+                    true,
                 );
             } else {
                 tray::set_tray_state(app, tray::TrayVisualState::Protected);
@@ -274,6 +276,7 @@ fn handle_tray_and_notifications(app: &AppHandle, ev: &s8guard_types::IpcEvent) 
                             "已安全完成 {} 個檔案檢查，未發現任何威脅。",
                             summary.scanned_files
                         ),
+                        false,
                     );
                 }
             }
@@ -293,6 +296,7 @@ fn handle_tray_and_notifications(app: &AppHandle, ev: &s8guard_types::IpcEvent) 
                 tray::show_native_notification(
                     "Studio0808 Guard — 隨身碟掃描安全",
                     &format!("裝置 {} 已檢查完畢，未發現威脅。", path.display()),
+                    false,
                 );
                 false
             } else if action_taken.starts_with("usb_scan_threats:") {
@@ -303,6 +307,7 @@ fn handle_tray_and_notifications(app: &AppHandle, ev: &s8guard_types::IpcEvent) 
                         "裝置 {} 偵測到惡意檔案，請立即開啟視窗檢視。",
                         path.display()
                     ),
+                    true,
                 );
                 true
             } else {
@@ -310,6 +315,7 @@ fn handle_tray_and_notifications(app: &AppHandle, ev: &s8guard_types::IpcEvent) 
                 tray::show_native_notification(
                     "Studio0808 Guard — 即時防護攔截異常",
                     &format!("{shield_type} 已攔截：{}", path.display()),
+                    true,
                 );
                 true
             }

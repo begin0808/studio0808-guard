@@ -16,6 +16,8 @@ import type {
   LaunchInfo,
   LaunchOutcome,
   QuarantineEntry,
+  QuarantinePruneOutcome,
+  ScanSummary,
   ScanType,
   StartupAuditItem,
   UiError,
@@ -70,6 +72,12 @@ export const api = {
   terminateFrozenProcess: (pid: number, quarantineImage = true) =>
     call<FrozenDispositionOutcome>("terminate_frozen_process", { pid, quarantineImage }),
   auditStartupItems: () => call<StartupAuditItem[]>("audit_startup_items"),
+  listScanHistory: (limit = 100) => call<ScanSummary[]>("list_scan_history", { limit }),
+  clearScanHistory: () => call<void>("clear_scan_history"),
+  pruneQuarantine: () => call<QuarantinePruneOutcome>("prune_quarantine"),
+  saveTextExport: (path: string, content: string) =>
+    call<void>("save_text_export", { path, content }),
+  readConfigBackup: (path: string) => call<AppConfig>("read_config_backup", { path }),
   openReleaseUrl: (url: string) => call<void>("open_release_url", { url }),
   takePendingScan: () => call<string | null>("take_pending_scan"),
   daemonLaunchInfo: () => call<LaunchInfo>("daemon_launch_info"),

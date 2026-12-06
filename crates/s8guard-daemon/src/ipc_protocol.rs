@@ -131,6 +131,8 @@ mod tests {
                 canary_shield_active: false,
                 usb_shield_active: false,
                 uptime_seconds: 42,
+                host_on_battery: false,
+                host_fullscreen_busy: false,
             }),
             IpcResponse::ScanStarted { job_id: id },
             IpcResponse::ScanCancelled {
@@ -159,6 +161,11 @@ mod tests {
                 message: "ok".to_string(),
             },
             IpcResponse::Config(AppConfig::default()),
+            IpcResponse::ScanHistory { entries: vec![] },
+            IpcResponse::QuarantinePruned {
+                removed_count: 2,
+                reclaimed_bytes: 4096,
+            },
             IpcResponse::Ack,
             IpcResponse::Error {
                 message: "boom".to_string(),

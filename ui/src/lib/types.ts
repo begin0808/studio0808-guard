@@ -63,6 +63,8 @@ export interface DaemonStatus {
   realtime_shield_active: boolean;
   canary_shield_active: boolean;
   usb_shield_active?: boolean;
+  host_on_battery?: boolean;
+  host_fullscreen_busy?: boolean;
   uptime_seconds: number;
 }
 
@@ -80,6 +82,10 @@ export interface AppConfig {
   scheduled_scan_enabled?: boolean;
   scheduled_scan_interval_days?: number;
   scheduled_scan_hour?: number;
+  pause_scheduled_on_battery?: boolean;
+  dnd_fullscreen_enabled?: boolean;
+  quarantine_max_days?: number;
+  quarantine_max_size_mb?: number;
   cloud_endpoint_url: string;
   update_manifest_url: string;
 }
@@ -90,6 +96,8 @@ export const CONFIG_LIMITS = {
   maxArchiveDepth: 5,
   maxArchiveExtractMb: 512,
   maxExcludedPaths: 64,
+  maxQuarantineDays: 3650,
+  maxQuarantineSizeMb: 65536,
 } as const;
 
 export type IpcEvent =
@@ -152,6 +160,11 @@ export interface StartupAuditItem {
   resolved_path: string | null;
   suspicious_reason: string | null;
   scan_verdict: ScanVerdict | null;
+}
+
+export interface QuarantinePruneOutcome {
+  removedCount: number;
+  reclaimedBytes: number;
 }
 
 export interface LaunchInfo {

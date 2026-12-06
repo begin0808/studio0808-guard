@@ -62,6 +62,8 @@ pub mod known_folders;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
+pub mod power;
+#[cfg(windows)]
 mod process;
 #[cfg(windows)]
 pub mod process_monitor;
@@ -91,6 +93,8 @@ pub use drives::list_removable_drives;
 pub use known_folders::{known_folder_path, KnownFolder};
 #[cfg(windows)]
 pub use platform::{is_locked_error, WindowsPlatform};
+#[cfg(windows)]
+pub use power::{query_host_environment, HostEnvironmentState};
 #[cfg(windows)]
 pub use process::{
     is_protected_process_name, is_self_product_image, query_process_identity, ProcessIdentity,

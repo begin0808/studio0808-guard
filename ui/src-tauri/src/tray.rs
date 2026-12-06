@@ -5,7 +5,7 @@
 //! live protection state (green/blue/red/gray), and native Windows Toast
 //! notifications alert the user on background scan/USB/threat events.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -36,6 +36,18 @@ pub enum TrayVisualState {
 }
 
 static LAST_TRAY_STATE: AtomicU8 = AtomicU8::new(u8::MAX);
+static DND_FULLSCREEN_ENABLED: AtomicBool = AtomicBool::new(true);
+static HOST_FULLSCREEN_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Updates whether fullscreen Do-Not-Disturb is enabled in user settings.
+pub fn update_dnd_enabled(enabled: bool) {
+    DND_FULLSCREEN_ENABLED.store(enabled, Ordering::Release);
+}
+
+/// Updates the latest daemon-reported fullscreen activity state.
+pub fn update_fullscreen_busy(busy: bool) {
+    HOST_FULLSCREEN_BUSY.store(busy, Ordering::Release);
+}
 
 /// Shows, un-minimises and focuses the main window.
 pub fn show_main_window(app: &AppHandle) {
@@ -77,10 +89,20 @@ pub fn set_tray_state(app: &AppHandle, state: TrayVisualState) {
 /// Displays a native Windows Action Center Toast notification asynchronously
 /// without blocking the Tokio runtime or opening a console window.
 ///
+/// When `urgent == false`, suppresses the Toast if fullscreen Do-Not-Disturb is
+/// enabled and the host is currently running a fullscreen game or presentation.
+/// Urgent malware/ransomware alerts always notify.
+///
 /// Security: `title` and `body` are sanitized and passed strictly through child
 /// environment variables (never interpolated into PowerShell source code) and
 /// XML-escaped before constructing the Toast payload.
-pub fn show_native_notification(title: &str, body: &str) {
+pub fn show_native_notification(title: &str, body: &str, urgent: bool) {
+    if !urgent
+        && DND_FULLSCREEN_ENABLED.load(Ordering::Acquire)
+        && HOST_FULLSCREEN_BUSY.load(Ordering::Acquire)
+    {
+        return;
+    }
     let safe_title = sanitize_toast_text(title, 120);
     let safe_body = sanitize_toast_text(body, 240);
     if safe_title.is_empty() && safe_body.is_empty() {

@@ -32,7 +32,7 @@ import { AboutPanel, PrivacyPanel, ProtectionPanel, ReportsPanel, UpdatePanel, V
 
 type Panel = "protection" | "privacy" | "vault" | "update" | "reports" | "about";
 
-export const APP_VERSION = "1.5.0";
+export const APP_VERSION = "1.6.0";
 
 export function LightShell() {
   const g = useGuard();
