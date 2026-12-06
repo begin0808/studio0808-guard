@@ -1,7 +1,9 @@
-﻿# SPDX-License-Identifier: MPL-2.0
+# SPDX-License-Identifier: MPL-2.0
 # Generates official Microsoft winget-pkgs 1.6.0 manifests for a published Studio0808 Guard release.
+# ASCII-safe for both Windows PowerShell 5.1 and PowerShell 7+: clones zh-TW locale text as UTF-8
+# from the latest existing manifest folder so non-ASCII strings never get corrupted by CP950.
 # Usage:
-#   pwsh -File scripts/generate_winget_manifests.ps1 -Version 1.8.0
+#   powershell -ExecutionPolicy Bypass -File scripts/generate_winget_manifests.ps1 -Version 1.9.0
 
 param(
     [Parameter(Mandatory = $true)]
@@ -35,7 +37,16 @@ if (-not $sha256) {
     throw "Could not find x64-setup.exe SHA-256 for v$Version in $sumsUrl"
 }
 
-$outDir = Join-Path $PSScriptRoot "..\packaging\winget\manifests\s\Studio0808\Guard\$Version"
+$baseDir = Join-Path $PSScriptRoot "..\packaging\winget\manifests\s\Studio0808\Guard"
+$outDir = Join-Path $baseDir $Version
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+# Read existing zh-TW template as UTF-8 before creating/updating target directory
+$zhTemplatePath = Get-ChildItem -Path $baseDir -Filter "Studio0808.Guard.locale.zh-TW.yaml" -Recurse -ErrorAction SilentlyContinue |
+    Sort-Object FullName -Descending |
+    Select-Object -First 1 -ExpandProperty FullName
+$zhTemplate = if ($zhTemplatePath) { [System.IO.File]::ReadAllText($zhTemplatePath, $utf8NoBom) } else { $null }
+
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
 $versionYaml = @"
@@ -112,36 +123,14 @@ ManifestType: defaultLocale
 ManifestVersion: 1.6.0
 "@
 
-$zhYaml = @"
-# Created using Studio0808 Guard winget manifest generator
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
-
-PackageIdentifier: Studio0808.Guard
-PackageVersion: $Version
-PackageLocale: zh-TW
-Publisher: Studio0808
-PublisherUrl: https://begin0808.github.io/studio0808-guard/
-PublisherSupportUrl: https://github.com/begin0808/studio0808-guard/issues
-PackageName: Studio0808 Guard
-PackageUrl: https://begin0808.github.io/studio0808-guard/
-License: MPL-2.0
-LicenseUrl: https://github.com/begin0808/studio0808-guard/blob/main/LICENSE
-ShortDescription: 輕量、免驅動、零個資外洩的 Rust 開源 Windows 防毒軟體。
-Description: >-
-  Studio0808 Guard 是以 Rust 打造的純使用者態開源 Windows 10/11 防毒軟體，不掛載任何系統核心驅動，
-  可與 Windows Defender 和平共存。支援四階段高速掃描、YARA-X、執行中程序記憶體無檔偵測、
-  背景網路外連 C2 監控、Windows 安全體檢評分、ZIP/7z/GZIP/TAR/ISO 防炸彈解包、.lnk 與 NTFS ADS
-  解析、勒索誘餌秒級凍結、ChaCha20-Poly1305 加密隔離保險箱與 Ed25519 數位簽章自動病毒碼更新。
-ReleaseNotesUrl: https://begin0808.github.io/studio0808-guard/changelog.html
-ManifestType: locale
-ManifestVersion: 1.6.0
-"@
-
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText((Join-Path $outDir "Studio0808.Guard.yaml"), $versionYaml, $utf8NoBom)
 [System.IO.File]::WriteAllText((Join-Path $outDir "Studio0808.Guard.installer.yaml"), $installerYaml, $utf8NoBom)
 [System.IO.File]::WriteAllText((Join-Path $outDir "Studio0808.Guard.locale.en-US.yaml"), $enYaml, $utf8NoBom)
-[System.IO.File]::WriteAllText((Join-Path $outDir "Studio0808.Guard.locale.zh-TW.yaml"), $zhYaml, $utf8NoBom)
+
+if ($zhTemplate) {
+    $zhUpdated = $zhTemplate -replace '(?m)^PackageVersion:\s*.+$', "PackageVersion: $Version"
+    [System.IO.File]::WriteAllText((Join-Path $outDir "Studio0808.Guard.locale.zh-TW.yaml"), $zhUpdated, $utf8NoBom)
+}
 
 Write-Host "Generated winget 1.6.0 manifests for v$Version (SHA256=$sha256) in:"
 Write-Host "  $outDir"
