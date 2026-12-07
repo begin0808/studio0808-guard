@@ -245,20 +245,44 @@ pub(crate) fn safe_extract_and_delete(target_path: &Path) -> Result<Vec<u8>, S8E
     Ok(bytes)
 }
 
+/// Resolves and normalizes a non-reparse cleanup root directory's final path
+/// once per category (`v1.10.2`, N-11 perf optimization) so deleting thousands
+/// of cache files does not repeatedly re-open and query the root directory.
+pub(crate) fn resolve_cleanup_root_prefix(expected_root: &Path) -> Result<Vec<u16>, S8Error> {
+    let root_abs = absolute_path(expected_root)?;
+    ensure_no_reparse_components(&root_abs)?;
+    let root_handle = create_file(
+        &WidePath::verbatim(&root_abs)?,
+        FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+    )
+    .map_err(|err| map_open_error(err, &root_abs, expected_root))?;
+    let info = handle_information(&root_handle)?;
+    if is_reparse(info.dwFileAttributes) || !is_directory(info.dwFileAttributes) {
+        return Err(blocked(expected_root));
+    }
+    let mut prefix = normalize_for_compare(&final_path(&root_handle)?);
+    if prefix.last().copied() != Some(u16::from(b'\\')) {
+        prefix.push(u16::from(b'\\'));
+    }
+    Ok(prefix)
+}
+
 /// Handle-pinned, anti-reparse deletion of a single regular file or empty
-/// directory strictly located beneath `expected_root` (`v1.10.1`, P0-01 fix).
+/// directory strictly located beneath a pre-resolved `root_prefix` (`v1.10.2`, P0-01 + N-11).
 ///
 /// Opens the target with `FILE_FLAG_OPEN_REPARSE_POINT` (without `FILE_SHARE_DELETE`),
 /// rejects any reparse point on the handle, verifies via `GetFinalPathNameByHandleW`
-/// that the resolved path matches `target_path` AND stays strictly beneath `expected_root`,
+/// that the resolved path matches `target_path` AND stays strictly beneath `root_prefix`,
 /// and finally deletes through that exact handle using `FileDispositionInfoEx`.
-pub(crate) fn safe_delete_by_handle(
+pub(crate) fn safe_delete_by_handle_with_prefix(
     target_path: &Path,
-    expected_root: &Path,
+    root_prefix: &[u16],
     expect_dir: bool,
 ) -> Result<(), S8Error> {
     let abs = absolute_path(target_path)?;
-    let root_abs = absolute_path(expected_root)?;
     ensure_no_reparse_components(&abs)?;
 
     let flags = if expect_dir {
@@ -292,23 +316,10 @@ pub(crate) fn safe_delete_by_handle(
         )));
     }
 
-    // Pin final path against both the requested path and the allowed root directory.
+    // Pin final path against both the requested path and the pre-resolved allowed root prefix.
     verify_handle_path(&handle, &abs, target_path)?;
     let actual_norm = normalize_for_compare(&final_path(&handle)?);
-    let root_handle = create_file(
-        &WidePath::verbatim(&root_abs)?,
-        FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        OPEN_EXISTING,
-        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-    )
-    .map_err(|err| map_open_error(err, &root_abs, expected_root))?;
-    let root_norm = normalize_for_compare(&final_path(&root_handle)?);
-    let mut prefix = root_norm;
-    if prefix.last().copied() != Some(u16::from(b'\\')) {
-        prefix.push(u16::from(b'\\'));
-    }
-    if actual_norm.len() <= prefix.len() || !actual_norm.starts_with(&prefix) {
+    if actual_norm.len() <= root_prefix.len() || !actual_norm.starts_with(root_prefix) {
         return Err(blocked(target_path));
     }
 

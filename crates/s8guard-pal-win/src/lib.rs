@@ -97,9 +97,10 @@ mod win_util;
 pub use acl_pipe::create_secure_named_pipe_server;
 #[cfg(windows)]
 pub use acl_pipe::{
-    create_secure_named_pipe_handle, named_pipe_client_pid, protect_restricted_directory,
-    query_object_dacl_sddl, validate_local_pipe_name, DirectoryAclScope, DEFAULT_IPC_PIPE_NAME,
-    IPC_PIPE_BUFFER_BYTES, IPC_PIPE_SDDL, RESTRICTED_DIR_SDDL_STRICT,
+    create_secure_named_pipe_handle, is_system_or_session_zero, named_pipe_client_pid,
+    protect_restricted_directory, query_object_dacl_sddl, validate_local_pipe_name,
+    verify_pid_can_read_file, DirectoryAclScope, DEFAULT_IPC_PIPE_NAME, IPC_PIPE_BUFFER_BYTES,
+    IPC_PIPE_SDDL, RESTRICTED_DIR_SDDL_STRICT,
 };
 #[cfg(windows)]
 pub use cleaner::{

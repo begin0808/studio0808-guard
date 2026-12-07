@@ -66,6 +66,13 @@ pub fn extract_cli_scan_path() -> Option<String> {
     None
 }
 
+/// Returns `true` when `s8guard-ui` was launched with `--minimized` (e.g. Windows
+/// startup auto-launch into the system tray so clipboard guard runs silently, N-03).
+#[must_use]
+pub fn has_minimized_flag() -> bool {
+    std::env::args().skip(1).any(|arg| arg == "--minimized")
+}
+
 #[cfg(windows)]
 fn default_pipe_name() -> String {
     let raw_user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string());
@@ -99,22 +106,29 @@ fn build_payload(scan_path: Option<&str>) -> Vec<u8> {
 
 /// Attempts to acquire the primary UI instance lock.
 ///
+/// When `focus_existing` is `false` (used for silent `--minimized` autostart),
+/// an already-running primary instance is left undisturbed in the background.
+///
 /// Must be called from a Tokio runtime context.
 #[must_use]
-pub fn acquire_or_focus_existing(scan_path: Option<&str>) -> AcquireOutcome {
+pub fn acquire_or_focus_existing(scan_path: Option<&str>, focus_existing: bool) -> AcquireOutcome {
     #[cfg(windows)]
     {
-        acquire_or_focus_on_pipe(&default_pipe_name(), scan_path)
+        acquire_or_focus_on_pipe(&default_pipe_name(), scan_path, focus_existing)
     }
     #[cfg(not(windows))]
     {
-        let _ = scan_path;
+        let _ = (scan_path, focus_existing);
         AcquireOutcome::Primary(InstanceGuard { _marker: () })
     }
 }
 
 #[cfg(windows)]
-fn acquire_or_focus_on_pipe(pipe_name: &str, scan_path: Option<&str>) -> AcquireOutcome {
+fn acquire_or_focus_on_pipe(
+    pipe_name: &str,
+    scan_path: Option<&str>,
+    focus_existing: bool,
+) -> AcquireOutcome {
     use tokio::net::windows::named_pipe::ServerOptions;
 
     let created = ServerOptions::new()
@@ -135,7 +149,9 @@ fn acquire_or_focus_on_pipe(pipe_name: &str, scan_path: Option<&str>) -> Acquire
                 ErrorKind::PermissionDenied | ErrorKind::AlreadyExists
             ) =>
         {
-            notify_existing_instance(pipe_name, &build_payload(scan_path));
+            if focus_existing || scan_path.is_some() {
+                notify_existing_instance(pipe_name, &build_payload(scan_path));
+            }
             AcquireOutcome::AlreadyRunning
         }
         Err(_) => {
@@ -150,7 +166,9 @@ fn acquire_or_focus_on_pipe(pipe_name: &str, scan_path: Option<&str>) -> Acquire
                     initial_server: server,
                 })
             } else {
-                notify_existing_instance(pipe_name, &build_payload(scan_path));
+                if focus_existing || scan_path.is_some() {
+                    notify_existing_instance(pipe_name, &build_payload(scan_path));
+                }
                 AcquireOutcome::AlreadyRunning
             }
         }
@@ -247,7 +265,7 @@ mod tests {
             r"\\.\pipe\s8guard-ui-si-test-{}",
             uuid::Uuid::new_v4().simple()
         );
-        let first = acquire_or_focus_on_pipe(&pipe, None);
+        let first = acquire_or_focus_on_pipe(&pipe, None, true);
         let guard = match first {
             AcquireOutcome::Primary(g) => g,
             AcquireOutcome::AlreadyRunning => panic!("first instance should be primary"),
@@ -266,7 +284,7 @@ mod tests {
         let target = r"C:\Users\Public\Downloads";
         let second = tokio::task::spawn_blocking({
             let pipe = pipe.clone();
-            move || acquire_or_focus_on_pipe(&pipe, Some(target))
+            move || acquire_or_focus_on_pipe(&pipe, Some(target), true)
         })
         .await
         .expect("blocking task");

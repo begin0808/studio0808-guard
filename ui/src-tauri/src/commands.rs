@@ -66,7 +66,8 @@ impl ClipboardGuardState {
         #[cfg(not(windows))]
         let initial_seq = 0;
         Self {
-            enabled: Arc::new(AtomicBool::new(true)),
+            // Default closed until synced from daemon config (`v1.10.2`, N-08 fix).
+            enabled: Arc::new(AtomicBool::new(false)),
             last_seq: Arc::new(AtomicU32::new(initial_seq)),
         }
     }
@@ -797,7 +798,10 @@ pub async fn inspect_file_authenticity(
         let file = std::fs::File::open(&path_check).map_err(|err| {
             UiError::InvalidInput(format!("目前登入使用者無權讀取此檔案或檔案不存在：{err}"))
         })?;
-        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let len = file
+            .metadata()
+            .map_err(|err| UiError::InvalidInput(format!("無法讀取檔案大小資訊：{err}")))?
+            .len();
         if len > MAX_FILE_AUTH_BYTES {
             return Err(UiError::InvalidInput(format!(
                 "檔案大小（{} MB）超過檔案真身檢驗 512 MB 安全上限，已略過以避免拖慢系統",

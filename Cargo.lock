@@ -2630,7 +2630,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s8guard-cli"
-version = "1.10.1"
+version = "1.10.2"
 dependencies = [
  "chrono",
  "clap",
@@ -2647,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-cloud"
-version = "1.10.1"
+version = "1.10.2"
 dependencies = [
  "reqwest",
  "s8guard-cloud",
@@ -2660,7 +2660,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-core"
-version = "1.10.1"
+version = "1.10.2"
 dependencies = [
  "chacha20poly1305",
  "chrono",
@@ -2686,7 +2686,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-daemon"
-version = "1.10.1"
+version = "1.10.2"
 dependencies = [
  "chrono",
  "clap",
@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-pal"
-version = "1.10.1"
+version = "1.10.2"
 dependencies = [
  "s8guard-types",
  "tempfile",
@@ -2721,7 +2721,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-pal-win"
-version = "1.10.1"
+version = "1.10.2"
 dependencies = [
  "s8guard-pal",
  "s8guard-types",
@@ -2734,7 +2734,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-types"
-version = "1.10.1"
+version = "1.10.2"
 dependencies = [
  "chrono",
  "serde",
@@ -2746,7 +2746,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-updater"
-version = "1.10.1"
+version = "1.10.2"
 dependencies = [
  "chrono",
  "ed25519-dalek",

@@ -4,6 +4,14 @@ All notable changes to **Studio0808 Guard** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 Full bilingual release notes are also published at https://begin0808.github.io/studio0808-guard/changelog.html.
 
+## [1.10.2] - 2026-12-08
+
+### Security & Reliability Polish (Post-Reaudit Hardening)
+- **Safe SMBv1 Client Remediation (`N-02`)**: Before disabling `mrxsmb10` (`Start=4`), `apply_posture_remediation("smbv1")` now cleanly removes `MRxSmb10` from `LanmanWorkstation\DependOnService` (`REG_MULTI_SZ`) per Microsoft KB2696547 so the Workstation service (network drives, shared folders, printers, Netlogon) never fails to start after reboot.
+- **Native Toast Notifications & Tray Autostart for Clipboard Guard (`N-01`, `N-03`, `N-08`, `N-10`)**: Routed background ClickFix alerts through the unified tray/Toast/window notification pipeline (`bridge::dispatch_local_event`) with distinct danger vs. amber suspicious alert tones; added `--minimized` silent tray startup + `HKLM\...\Run` login autostart in the NSIS installer (removed cleanly on uninstall); eliminated duplicate `--console` polling and fail-closed default before config sync.
+- **Daemon-Side Pipe Caller `AccessCheck` & Streaming Cap (`N-04`, `N-07`, `N-09`)**: Enforced Win32 `AccessCheck(FILE_READ_DATA)` against the IPC client PID's duplicated impersonation token in `s8guard-daemon` (closing direct Named-Pipe SYSTEM hash oracle), enforced a hard streaming `Read::take(512 MiB + 1)` ceiling and fail-closed metadata checks, and upgraded `is_system_service_context()` to fail-closed Win32 `ProcessIdToSessionId` + Token SID (`S-1-5-18`/`19`/`20`) verification.
+- **Hardened ClickFix Engine & School/IT Accuracy (`N-05`, `N-06`, `N-11`)**: Replaced allowlist substring checks with strict URL hostname matching (defeating `?src=` / `# comment` / `user@host` spoofing), added `-win hi` prefix matching, leading-whitespace trim + head/tail line scanning, Unicode dash (`U+2013`–`U+2015`) & quote-obfuscation normalization, `iwr` / `Start-BitsTransfer` / `finger | cmd` / no-space `&` / WebDAV `@SSL\DavWWWRoot` detection, downgraded plain internal UNC `msiexec`/`rundll32` to `suspicious` while allowing `rundll32 printui.dll,PrintUIEntry` network printer commands, and pre-resolved cleanup root final paths once per category.
+
 ## [1.10.1] - 2026-12-07
 
 ### Security & Architecture Hardening (Independent Audit Remediation)

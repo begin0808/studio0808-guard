@@ -21,7 +21,7 @@ use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_EXPAND_SZ,
-    REG_OPTION_NON_VOLATILE, REG_SZ,
+    REG_MULTI_SZ, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
@@ -240,6 +240,174 @@ fn read_hklm_string(subkey: &str, value_name: &str) -> Option<String> {
     )
 }
 
+fn read_hklm_multi_sz(subkey: &str, value_name: &str) -> Option<Vec<String>> {
+    let wide_sub = encode_wide_null(subkey);
+    let mut hkey: HKEY = std::ptr::null_mut();
+    // SAFETY: read-only open of HKLM subkey wrapped in RAII `RegKeyGuard`.
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            wide_sub.as_ptr(),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+    };
+    if status != ERROR_SUCCESS || hkey.is_null() {
+        return None;
+    }
+    let guard = RegKeyGuard(hkey);
+
+    let wide_val = encode_wide_null(value_name);
+    let mut val_type: u32 = 0;
+    let mut needed: u32 = 0;
+    // SAFETY: probing required byte length of a `REG_MULTI_SZ` value with null buffer.
+    let probe = unsafe {
+        RegQueryValueExW(
+            guard.0,
+            wide_val.as_ptr(),
+            std::ptr::null_mut(),
+            &mut val_type,
+            std::ptr::null_mut(),
+            &mut needed,
+        )
+    };
+    if probe != ERROR_SUCCESS || val_type != REG_MULTI_SZ || needed == 0 || needed > 64 * 1024 {
+        return None;
+    }
+
+    let mut buf = vec![0u8; needed as usize];
+    let mut len = needed;
+    // SAFETY: `guard.0` is valid read-only HKEY and `buf` is allocated to `needed` bytes.
+    let q = unsafe {
+        RegQueryValueExW(
+            guard.0,
+            wide_val.as_ptr(),
+            std::ptr::null_mut(),
+            &mut val_type,
+            buf.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    if q != ERROR_SUCCESS || val_type != REG_MULTI_SZ {
+        return None;
+    }
+    let slice = buf.get(..(len as usize))?;
+    Some(parse_multi_sz_bytes(slice))
+}
+
+fn write_hklm_multi_sz(subkey: &str, value_name: &str, entries: &[String]) -> Result<(), S8Error> {
+    let wide_sub = encode_wide_null(subkey);
+    let mut hkey: HKEY = std::ptr::null_mut();
+    // SAFETY: opening allowlisted HKLM subkey with `KEY_SET_VALUE`, wrapped in RAII `RegKeyGuard`.
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            wide_sub.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+    };
+    if status == ERROR_ACCESS_DENIED {
+        return Err(S8Error::Platform(
+            "此修復項目需要系統管理員權限（請以系統管理員身分執行）".to_string(),
+        ));
+    }
+    if status != ERROR_SUCCESS || hkey.is_null() {
+        return Err(S8Error::Platform(format!(
+            "無法開啟登錄檔設定（Win32 錯誤碼 {status}）"
+        )));
+    }
+    let guard = RegKeyGuard(hkey);
+    let wide_val = encode_wide_null(value_name);
+    let wide_data = encode_multi_sz_wide(entries);
+    let byte_len = u32::try_from(wide_data.len() * 2).unwrap_or(0);
+    // SAFETY: `wide_data` is double-NUL-terminated UTF-16 with exact byte length `byte_len`.
+    let set_status = unsafe {
+        RegSetValueExW(
+            guard.0,
+            wide_val.as_ptr(),
+            0,
+            REG_MULTI_SZ,
+            wide_data.as_ptr().cast(),
+            byte_len,
+        )
+    };
+    if set_status == ERROR_ACCESS_DENIED {
+        return Err(S8Error::Platform(
+            "此修復項目需要系統管理員權限（請以系統管理員身分執行）".to_string(),
+        ));
+    }
+    if set_status != ERROR_SUCCESS {
+        return Err(S8Error::Platform(format!(
+            "寫入登錄檔設定失敗（Win32 錯誤碼 {set_status}）"
+        )));
+    }
+    Ok(())
+}
+
+fn parse_multi_sz_bytes(bytes: &[u8]) -> Vec<String> {
+    let utf16: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    let mut entries = Vec::new();
+    let mut current = Vec::new();
+    for unit in utf16 {
+        if unit == 0 {
+            if current.is_empty() {
+                break;
+            }
+            entries.push(OsString::from_wide(&current).to_string_lossy().into_owned());
+            current.clear();
+        } else {
+            current.push(unit);
+        }
+    }
+    if !current.is_empty() {
+        entries.push(OsString::from_wide(&current).to_string_lossy().into_owned());
+    }
+    entries
+}
+
+fn encode_multi_sz_wide(entries: &[String]) -> Vec<u16> {
+    let mut out = Vec::new();
+    for entry in entries {
+        if entry.is_empty() {
+            continue;
+        }
+        out.extend(entry.encode_utf16());
+        out.push(0);
+    }
+    // `REG_MULTI_SZ` requires a terminating extra NUL (empty list = `[0, 0]`).
+    if out.is_empty() {
+        out.push(0);
+    }
+    out.push(0);
+    out
+}
+
+/// Removes a service name (case-insensitive) from a `DependOnService` list (`v1.10.2`, N-02).
+fn remove_service_dependency(entries: &[String], target: &str) -> (Vec<String>, bool) {
+    let mut changed = false;
+    let filtered: Vec<String> = entries
+        .iter()
+        .filter(|item| {
+            if item.trim().eq_ignore_ascii_case(target) {
+                changed = true;
+                false
+            } else {
+                true
+            }
+        })
+        .cloned()
+        .collect();
+    (filtered, changed)
+}
+
 /// Evaluates 7 Windows OS hardening controls (max 90 points; daemon adds 10 pts for Studio0808 Guard shields).
 #[must_use]
 pub fn evaluate_windows_posture_checks() -> Vec<SecurityPostureCheck> {
@@ -297,8 +465,18 @@ pub fn apply_posture_remediation(check_id: &str) -> Result<(String, String), S8E
                 "SMB1",
                 0,
             )?;
-            // Also disable the legacy SMBv1 client driver (`mrxsmb10`) if present (P2-06 fix).
+            // Also disable the legacy SMBv1 client driver (`mrxsmb10`) if present (P2-06 / N-02 fix).
+            // Per Microsoft KB2696547, strip `MRxSmb10` from `LanmanWorkstation\DependOnService`
+            // BEFORE disabling `mrxsmb10` so Workstation (network drives / shared folders / Netlogon)
+            // never fails to start on next reboot!
             if read_hklm_dword(r"SYSTEM\CurrentControlSet\Services\mrxsmb10", "Start").is_some() {
+                const WKSTA_KEY: &str = r"SYSTEM\CurrentControlSet\Services\LanmanWorkstation";
+                if let Some(deps) = read_hklm_multi_sz(WKSTA_KEY, "DependOnService") {
+                    let (updated, changed) = remove_service_dependency(&deps, "MRxSmb10");
+                    if changed {
+                        write_hklm_multi_sz(WKSTA_KEY, "DependOnService", &updated)?;
+                    }
+                }
                 write_reg_dword(
                     HKEY_LOCAL_MACHINE,
                     r"SYSTEM\CurrentControlSet\Services\mrxsmb10",
@@ -307,8 +485,8 @@ pub fn apply_posture_remediation(check_id: &str) -> Result<(String, String), S8E
                 )?;
             }
             Ok((
-                "已停用老舊 SMBv1 伺服器與用戶端驅動設定，請重新啟動電腦使設定完全生效".to_string(),
-                "Disabled legacy SMBv1 server & client driver configuration; reboot required to fully take effect".to_string(),
+                "已停用老舊 SMBv1 伺服器與用戶端驅動並同步更新 Workstation 相依設定，請重新啟動電腦使設定完全生效".to_string(),
+                "Disabled legacy SMBv1 server & client driver and removed MRxSmb10 from LanmanWorkstation dependencies; reboot required to fully take effect".to_string(),
             ))
         }
         "firewall" => {
@@ -789,5 +967,26 @@ mod tests {
         let smb = score_smbv1(false);
         assert_eq!(smb.status, "fail");
         assert_eq!(smb.score, 0);
+    }
+
+    #[test]
+    fn multi_sz_roundtrip_and_mrxsmb10_dependency_removal() {
+        let deps = vec![
+            "Bowser".to_string(),
+            "MRxSmb10".to_string(),
+            "MRxSmb20".to_string(),
+            "NSI".to_string(),
+        ];
+        let (updated, changed) = remove_service_dependency(&deps, "MRxSmb10");
+        assert!(changed);
+        assert_eq!(updated, vec!["Bowser", "MRxSmb20", "NSI"]);
+
+        let (unchanged, changed2) = remove_service_dependency(&updated, "mrxsmb10");
+        assert!(!changed2);
+        assert_eq!(unchanged, updated);
+
+        let wide = encode_multi_sz_wide(&updated);
+        let bytes: Vec<u8> = wide.iter().flat_map(|u| u.to_le_bytes()).collect();
+        assert_eq!(parse_multi_sz_bytes(&bytes), updated);
     }
 }

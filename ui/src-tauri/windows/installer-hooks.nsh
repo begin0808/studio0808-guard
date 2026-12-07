@@ -67,6 +67,12 @@
     WriteRegStr HKLM "Software\Classes\Drive\shell\S8GuardScan" "" "使用 Studio0808 Guard 掃描"
     WriteRegStr HKLM "Software\Classes\Drive\shell\S8GuardScan" "Icon" '"$INSTDIR\s8guard-ui.exe",0'
     WriteRegStr HKLM "Software\Classes\Drive\shell\S8GuardScan\command" "" '"$INSTDIR\s8guard-ui.exe" --scan "%1"'
+
+    ; Auto-start the lightweight user-session tray UI minimized on Windows sign-in
+    ; so interactive clipboard ClickFix guard & native Toast alerts stay active (v1.10.2, N-03).
+    ; Always quote executable path (prevents CWE-428).
+    DetailPrint "Registering Studio0808 Guard system-tray autostart..."
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "Studio0808Guard" '"$INSTDIR\s8guard-ui.exe" --minimized'
   ${EndIf}
 !macroend
 
@@ -90,8 +96,9 @@
   nsExec::ExecToLog '"$SYSDIR\sc.exe" delete ${S8GUARD_SERVICE_NAME}'
   Pop $0
 
-  ; Clean up Windows Explorer right-click context menu entries.
+  ; Clean up Windows Explorer right-click context menu & login autostart entries.
   DeleteRegKey HKLM "Software\Classes\*\shell\S8GuardScan"
   DeleteRegKey HKLM "Software\Classes\Directory\shell\S8GuardScan"
   DeleteRegKey HKLM "Software\Classes\Drive\shell\S8GuardScan"
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "Studio0808Guard"
 !macroend

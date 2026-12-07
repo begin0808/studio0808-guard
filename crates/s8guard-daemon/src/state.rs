@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -188,7 +188,6 @@ pub struct DaemonState {
     realtime_paused_until: Arc<RwLock<Option<DateTime<Utc>>>>,
     last_scheduled_scan_at: Arc<RwLock<Option<DateTime<Utc>>>>,
     c2_blocklist: Arc<RwLock<C2BlocklistCache>>,
-    last_clipboard_seq: Arc<AtomicU32>,
     file_auth_sem: Arc<Semaphore>,
 }
 
@@ -353,7 +352,6 @@ impl DaemonState {
             realtime_paused_until: Arc::new(RwLock::new(None)),
             last_scheduled_scan_at: Arc::new(RwLock::new(initial_last_sched)),
             c2_blocklist: Arc::new(RwLock::new(initial_c2)),
-            last_clipboard_seq: Arc::new(AtomicU32::new(initial_clipboard_seq())),
             file_auth_sem: Arc::new(Semaphore::new(1)),
         }))
     }
@@ -962,7 +960,7 @@ impl DaemonState {
                     client_pid = ?peer.pid,
                     "InspectFileAuthenticity requested"
                 );
-                let resp = self.execute_inspect_file_authenticity(path).await;
+                let resp = self.execute_inspect_file_authenticity(path, peer.pid).await;
                 DispatchOutcome {
                     response: resp,
                     deferred_scan: None,
@@ -2241,55 +2239,6 @@ impl DaemonState {
         }
     }
 
-    /// Lightweight live ClickFix clipboard guard tick (`v1.10.1`).
-    /// Skipped in Session 0 (`LocalSystem` service mode), where `s8guard-ui` runs the
-    /// interactive desktop clipboard watcher instead (P1-02 fix).
-    /// Only advances `last_clipboard_seq` when `OpenClipboard` succeeds (P3-03 fix).
-    pub async fn check_clipboard_guard(self: &Arc<Self>) {
-        #[cfg(windows)]
-        {
-            if is_system_service_context() {
-                return;
-            }
-            let enabled = self
-                .current_config()
-                .map(|c| c.clipboard_guard_enabled)
-                .unwrap_or(false);
-            if !enabled {
-                return;
-            }
-            let seq = s8guard_pal_win::clipboard_sequence_number();
-            let prev = self.last_clipboard_seq.load(Ordering::Acquire);
-            if seq == 0 || seq == prev {
-                return;
-            }
-            let outcome =
-                tokio::task::spawn_blocking(s8guard_pal_win::inspect_clipboard_outcome).await;
-            match outcome {
-                Ok(s8guard_pal_win::ClipboardReadOutcome::Busy) | Err(_) => {
-                    // Leave `last_clipboard_seq` unchanged so the next tick retries cleanly.
-                }
-                Ok(s8guard_pal_win::ClipboardReadOutcome::Clean) => {
-                    self.last_clipboard_seq.store(seq, Ordering::Release);
-                }
-                Ok(s8guard_pal_win::ClipboardReadOutcome::Threat(threat)) => {
-                    self.last_clipboard_seq.store(seq, Ordering::Release);
-                    warn!(
-                        threat_type = %threat.threat_type,
-                        risk = %threat.risk_level,
-                        "clipboard guard detected suspicious ClickFix/shell cradle command"
-                    );
-                    self.publish_event(IpcEvent::ShieldAlert {
-                        shield_type: "clipboard_clickfix".to_string(),
-                        path: PathBuf::from(threat.threat_type),
-                        pid: None,
-                        action_taken: format!("{} ({})", threat.reason_zh, threat.snippet_preview),
-                    });
-                }
-            }
-        }
-    }
-
     async fn execute_list_removable_drives(self: &Arc<Self>) -> IpcResponse {
         #[cfg(windows)]
         {
@@ -2478,11 +2427,7 @@ impl DaemonState {
                 };
             }
             match tokio::task::spawn_blocking(s8guard_pal_win::clear_windows_clipboard).await {
-                Ok(Ok(())) => {
-                    let seq = s8guard_pal_win::clipboard_sequence_number();
-                    self.last_clipboard_seq.store(seq, Ordering::Release);
-                    IpcResponse::Ack
-                }
+                Ok(Ok(())) => IpcResponse::Ack,
                 Ok(Err(err)) => IpcResponse::Error {
                     message: err.to_string(),
                 },
@@ -2497,7 +2442,11 @@ impl DaemonState {
         }
     }
 
-    async fn execute_inspect_file_authenticity(self: &Arc<Self>, path: PathBuf) -> IpcResponse {
+    async fn execute_inspect_file_authenticity(
+        self: &Arc<Self>,
+        path: PathBuf,
+        client_pid: Option<u32>,
+    ) -> IpcResponse {
         const MAX_FILE_AUTH_BYTES: u64 = 512 * 1024 * 1024;
         let Ok(_permit) = self.file_auth_sem.try_acquire() else {
             return IpcResponse::Error {
@@ -2511,15 +2460,40 @@ impl DaemonState {
 
         let res =
             tokio::task::spawn_blocking(move || -> Result<FileAuthenticityReport, S8Error> {
+                // Verify the actual IPC caller process token has `FILE_READ_DATA` permission
+                // on `path` BEFORE SYSTEM opens/hashes it (closes direct-pipe hash oracle, N-04).
+                #[cfg(windows)]
+                {
+                    if let Some(pid) = client_pid {
+                        s8guard_pal_win::verify_pid_can_read_file(pid, &path)?;
+                    } else if is_system_service_context() {
+                        return Err(S8Error::Platform(
+                            "無法驗證呼叫端權限，已拒絕於系統服務情境下檢驗此檔案".to_string(),
+                        ));
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = client_pid;
+                }
+
                 let mut file = pal.open_safe_readonly(&path)?;
-                let meta_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+                // Fail closed if metadata cannot be read (N-09).
+                let meta_len = file.metadata().map_err(S8Error::Io)?.len();
                 if meta_len > MAX_FILE_AUTH_BYTES {
                     return Err(S8Error::InvalidConfig(format!(
                         "檔案大小超過檔案真身檢驗上限（512 MB），已略過雜湊計算以免拖慢系統 I/O（實際 {} MB）",
                         meta_len / (1024 * 1024)
                     )));
                 }
-                let (digest, size_bytes) = hash_reader_counted(&mut file)?;
+                // Enforce a strict streaming byte cap even if the file grows while reading (N-09).
+                let mut bounded = std::io::Read::take(&mut file, MAX_FILE_AUTH_BYTES + 1);
+                let (digest, size_bytes) = hash_reader_counted(&mut bounded)?;
+                if size_bytes > MAX_FILE_AUTH_BYTES {
+                    return Err(S8Error::InvalidConfig(
+                        "檔案大小超過檔案真身檢驗 512 MB 安全上限，已中止雜湊計算".to_string(),
+                    ));
+                }
                 drop(file);
 
                 let (signer_status, signer_subject) = match pal.verify_code_signature(&path) {
@@ -3122,10 +3096,16 @@ pub(crate) fn is_scheduled_scan_due(
     }
 }
 
-/// Detects whether this process is executing under `LocalSystem` / Session 0 where
-/// `%TEMP%` or `%LOCALAPPDATA%` resolves to system-shared or `systemprofile` folders.
+/// Detects whether this process is executing in Session 0 or under a non-interactive
+/// system service account (`LocalSystem` / `LocalService` / `NetworkService`) (`v1.10.2`, N-07).
+///
+/// Uses fail-closed Win32 Token / Session inspection first, with environment-path
+/// checking as defense-in-depth.
 #[cfg(windows)]
 fn is_system_service_context() -> bool {
+    if s8guard_pal_win::is_system_or_session_zero() {
+        return true;
+    }
     let temp_is_sys = std::env::var("TEMP")
         .map(|v| s8guard_pal_win::is_forbidden_system_cleanup_root(std::path::Path::new(v.trim())))
         .unwrap_or(false);
@@ -3133,16 +3113,6 @@ fn is_system_service_context() -> bool {
         .map(|v| s8guard_pal_win::is_forbidden_system_cleanup_root(std::path::Path::new(v.trim())))
         .unwrap_or(false);
     temp_is_sys || local_is_sys
-}
-
-#[cfg(windows)]
-fn initial_clipboard_seq() -> u32 {
-    s8guard_pal_win::clipboard_sequence_number()
-}
-
-#[cfg(not(windows))]
-fn initial_clipboard_seq() -> u32 {
-    0
 }
 
 #[cfg(windows)]

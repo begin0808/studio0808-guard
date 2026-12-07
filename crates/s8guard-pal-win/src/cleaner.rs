@@ -219,8 +219,16 @@ pub(crate) fn process_category(
         if is_forbidden_system_cleanup_root(root) || is_reparse_point(root) {
             continue;
         }
+        let root_prefix = if delete {
+            let Ok(prefix) = fs_guard::resolve_cleanup_root_prefix(root) else {
+                continue;
+            };
+            Some(prefix)
+        } else {
+            None
+        };
         walk_cache_dir(
-            root,
+            root_prefix.as_deref(),
             root,
             0,
             min_age,
@@ -260,7 +268,7 @@ fn is_too_recent(meta: &std::fs::Metadata, min_age: Option<Duration>, now: Syste
 
 #[allow(clippy::too_many_arguments)]
 fn walk_cache_dir(
-    root: &Path,
+    root_prefix: Option<&[u16]>,
     dir: &Path,
     depth: usize,
     min_age: Option<Duration>,
@@ -297,7 +305,7 @@ fn walk_cache_dir(
         if meta.is_dir() {
             let dir_too_recent = is_too_recent(&meta, min_age, now);
             walk_cache_dir(
-                root,
+                root_prefix,
                 &path,
                 depth + 1,
                 min_age,
@@ -309,8 +317,10 @@ fn walk_cache_dir(
                 skipped_locked,
             );
             if delete && !dir_too_recent {
-                // Handle-pinned removal of empty cache subdirectories (never follows junctions).
-                let _ = fs_guard::safe_delete_by_handle(&path, root, true);
+                if let Some(prefix) = root_prefix {
+                    // Handle-pinned removal of empty cache subdirectories (never follows junctions).
+                    let _ = fs_guard::safe_delete_by_handle_with_prefix(&path, prefix, true);
+                }
             }
             continue;
         }
@@ -325,14 +335,17 @@ fn walk_cache_dir(
 
         let len = meta.len();
         if delete {
-            match fs_guard::safe_delete_by_handle(&path, root, false) {
-                Ok(()) => {
-                    *file_count = file_count.saturating_add(1);
-                    *total_bytes = total_bytes.saturating_add(len);
+            let deleted = match root_prefix {
+                Some(prefix) => {
+                    fs_guard::safe_delete_by_handle_with_prefix(&path, prefix, false).is_ok()
                 }
-                Err(_) => {
-                    *skipped_locked = skipped_locked.saturating_add(1);
-                }
+                None => false,
+            };
+            if deleted {
+                *file_count = file_count.saturating_add(1);
+                *total_bytes = total_bytes.saturating_add(len);
+            } else {
+                *skipped_locked = skipped_locked.saturating_add(1);
             }
         } else {
             *file_count = file_count.saturating_add(1);

@@ -23,25 +23,26 @@ pub mod validation;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tauri::{Emitter, WindowEvent};
+use tauri::WindowEvent;
 
 use crate::bridge::Bridge;
 use crate::commands::{ClipboardGuardState, LauncherState, PendingScanState};
 use crate::daemon_launcher::LAUNCH_READY_TIMEOUT;
 use crate::ipc_client::DEFAULT_IPC_ENDPOINT;
-use crate::single_instance::{acquire_or_focus_existing, extract_cli_scan_path, AcquireOutcome};
+use crate::single_instance::{
+    acquire_or_focus_existing, extract_cli_scan_path, has_minimized_flag, AcquireOutcome,
+};
 
 /// Builds and runs the Tauri application.
 pub fn run() -> ExitCode {
     let initial_scan_path = extract_cli_scan_path();
+    let start_minimized = has_minimized_flag() && initial_scan_path.is_none();
 
     // Prevent duplicate UI windows / tray icons: if an instance is already
-    // running (including hidden in the system tray), focus it (and forward any
-    // `--scan <path>` Explorer context-menu target) then exit cleanly.
-    // Executed inside Tauri's Tokio runtime so the Named Pipe server binds to
-    // the same reactor that `.setup()` spawns the wake listener on.
+    // running (including hidden in the system tray), focus it (unless launched
+    // silently with `--minimized`) and forward any `--scan <path>` target.
     let instance_guard = match tauri::async_runtime::block_on(async {
-        acquire_or_focus_existing(initial_scan_path.as_deref())
+        acquire_or_focus_existing(initial_scan_path.as_deref(), !start_minimized)
     }) {
         AcquireOutcome::Primary(guard) => guard,
         AcquireOutcome::AlreadyRunning => return ExitCode::SUCCESS,
@@ -55,6 +56,7 @@ pub fn run() -> ExitCode {
     let pending_scan = PendingScanState::with_initial(initial_scan_path);
     let clipboard_guard = ClipboardGuardState::new();
     let monitor_clipboard_guard = clipboard_guard.clone();
+    let startup_clipboard_guard = clipboard_guard.clone();
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -111,19 +113,28 @@ pub fn run() -> ExitCode {
         ])
         .setup(move |app| {
             tray::install(app)?;
+            if !start_minimized {
+                tray::show_main_window(app.handle());
+            }
             let handle = app.handle().clone();
             instance_guard.spawn_listener(handle.clone());
             supervisor_bridge.spawn_supervisor(handle.clone());
             // Auto-start s8guard-daemon in the background if the Windows
             // Service isn't already listening (e.g. portable/dev runs or
-            // after manual service stop) so users never have to click
-            // "start background service" on every launch.
+            // after manual service stop) and sync user settings (clipboard guard + DND)
+            // even when launched silently via `--minimized` at login (N-03 / N-08).
             let clipboard_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 run_user_clipboard_monitor(clipboard_handle, monitor_clipboard_guard).await;
             });
             tauri::async_runtime::spawn(async move {
-                ensure_daemon_running(handle, autostart_bridge, autostart_launcher).await;
+                ensure_daemon_running(
+                    handle,
+                    autostart_bridge,
+                    autostart_launcher,
+                    startup_clipboard_guard,
+                )
+                .await;
             });
             Ok(())
         })
@@ -176,13 +187,19 @@ async fn run_user_clipboard_monitor(app: tauri::AppHandle, state: ClipboardGuard
                 }
                 Ok(s8guard_pal_win::ClipboardReadOutcome::Threat(threat)) => {
                     state.store_seq(seq);
+                    let shield_type = if threat.risk_level == "suspicious" {
+                        "clipboard_clickfix_suspicious"
+                    } else {
+                        "clipboard_clickfix"
+                    };
                     let ev = s8guard_types::IpcEvent::ShieldAlert {
-                        shield_type: "clipboard_clickfix".to_string(),
+                        shield_type: shield_type.to_string(),
                         path: std::path::PathBuf::from(threat.threat_type),
                         pid: None,
                         action_taken: format!("{} ({})", threat.reason_zh, threat.snippet_preview),
                     };
-                    let _ = app.emit(bridge::EVENT_DAEMON, &ev);
+                    // Route through unified tray/Toast/window notification pipeline (N-01 / N-10).
+                    bridge::dispatch_local_event(&app, &ev);
                 }
             }
         }
@@ -194,14 +211,22 @@ async fn run_user_clipboard_monitor(app: tauri::AppHandle, state: ClipboardGuard
 }
 
 /// Automatically launches `s8guard-daemon --console` when the UI opens if no
-/// daemon (Windows Service or console instance) is already listening on IPC.
-async fn ensure_daemon_running(app: tauri::AppHandle, bridge: Bridge, launcher: LauncherState) {
+/// daemon (Windows Service or console instance) is already listening on IPC,
+/// then immediately synchronizes `clipboard_guard_enabled` and `dnd_fullscreen_enabled`
+/// so silent `--minimized` autostart honors the user's persisted preferences (N-03 / N-08).
+async fn ensure_daemon_running(
+    app: tauri::AppHandle,
+    bridge: Bridge,
+    launcher: LauncherState,
+    clipboard_guard: ClipboardGuardState,
+) {
     let _guard = launcher.lock_launch().await;
     if bridge
         .main_client(&app, Duration::from_millis(400))
         .await
         .is_ok()
     {
+        sync_startup_config(&app, &bridge, &clipboard_guard).await;
         return;
     }
 
@@ -213,21 +238,42 @@ async fn ensure_daemon_running(app: tauri::AppHandle, bridge: Bridge, launcher: 
         .await
         .is_ok()
     {
+        sync_startup_config(&app, &bridge, &clipboard_guard).await;
         return;
     }
 
     if launcher.child_alive() {
-        let _ = bridge
+        if bridge
             .wait_until_reachable(&app, LAUNCH_READY_TIMEOUT)
-            .await;
+            .await
+        {
+            sync_startup_config(&app, &bridge, &clipboard_guard).await;
+        }
         return;
     }
 
     if let Ok((_outcome, child)) = daemon_launcher::spawn_daemon() {
         launcher.store(child);
-        let _ = bridge
+        if bridge
             .wait_until_reachable(&app, LAUNCH_READY_TIMEOUT)
-            .await;
+            .await
+        {
+            sync_startup_config(&app, &bridge, &clipboard_guard).await;
+        }
+    }
+}
+
+async fn sync_startup_config(
+    app: &tauri::AppHandle,
+    bridge: &Bridge,
+    clipboard_guard: &ClipboardGuardState,
+) {
+    if let Ok(s8guard_types::IpcResponse::Config(cfg)) = bridge
+        .request(app, s8guard_types::IpcRequest::GetConfig)
+        .await
+    {
+        clipboard_guard.set_enabled(cfg.clipboard_guard_enabled);
+        tray::update_dnd_enabled(cfg.dnd_fullscreen_enabled);
     }
 }
 

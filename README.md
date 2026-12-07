@@ -22,7 +22,7 @@
 1. 前往 **[GitHub Releases](https://github.com/begin0808/studio0808-guard/releases)**（或從[官網](https://begin0808.github.io/studio0808-guard/)一鍵下載）取得最新版 `Studio0808 Guard_<版本>_x64-setup.exe` 與 `SHA256SUMS.txt`。
 2. 建議於 PowerShell 核對檔案雜湊值：
    ```powershell
-   (Get-FileHash '.\Studio0808.Guard_1.10.1_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash '.\Studio0808.Guard_1.10.2_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
    ```
 3. 執行安裝精靈（支援**繁體中文**與 **English** 介面），安裝完成即可開始防護；解除安裝時會自動停止服務並清乾淨所有勒索誘餌檔，不留殘檔。
 

@@ -231,8 +231,16 @@ impl Bridge {
 }
 
 /// Updates the system tray shield state and dispatches Windows native Toast
-/// notifications for daemon push events. Returns `true` when the main window
-/// should also be woken to the foreground.
+/// notifications for daemon or UI-local push events. Returns `true` when the
+/// main window should also be woken to the foreground (`v1.10.2`, N-01 / N-10).
+pub(crate) fn dispatch_local_event(app: &AppHandle, ev: &s8guard_types::IpcEvent) {
+    let urgent = handle_tray_and_notifications(app, ev);
+    let _ = app.emit(EVENT_DAEMON, ev);
+    if urgent {
+        tray::show_main_window(app);
+    }
+}
+
 fn handle_tray_and_notifications(app: &AppHandle, ev: &s8guard_types::IpcEvent) -> bool {
     match ev {
         s8guard_types::IpcEvent::ScanProgress { .. } => {
@@ -310,6 +318,28 @@ fn handle_tray_and_notifications(app: &AppHandle, ev: &s8guard_types::IpcEvent) 
                     true,
                 );
                 true
+            } else if shield_type == "clipboard_clickfix" {
+                tray::set_tray_state(app, tray::TrayVisualState::Threat);
+                tray::show_native_notification(
+                    "Studio0808 Guard — 剪貼簿攔截釣魚指令！",
+                    &format!(
+                        "偵測到疑似假驗證碼惡意指令（{}），切勿貼到執行視窗 (Win+R)！",
+                        path.display()
+                    ),
+                    true,
+                );
+                true
+            } else if shield_type == "clipboard_clickfix_suspicious" {
+                // Non-urgent reminder for official developer install scripts / internal UNC shares (N-10).
+                tray::show_native_notification(
+                    "Studio0808 Guard — 剪貼簿遠端腳本提醒",
+                    &format!(
+                        "偵測到遠端安裝或區網指令（{}），貼上執行前請確認來源可信。",
+                        path.display()
+                    ),
+                    false,
+                );
+                false
             } else {
                 tray::set_tray_state(app, tray::TrayVisualState::Threat);
                 tray::show_native_notification(

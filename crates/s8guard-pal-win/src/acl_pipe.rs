@@ -30,21 +30,28 @@ use windows_sys::Win32::Security::Authorization::{
     SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    GetSecurityDescriptorDacl, GetTokenInformation, TokenElevation, TokenUser, ACL,
-    DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
-    SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER,
+    AccessCheck, DuplicateToken, GetSecurityDescriptorDacl, GetTokenInformation,
+    SecurityImpersonation, TokenElevation, TokenSessionId, TokenUser, ACL,
+    DACL_SECURITY_INFORMATION, GENERIC_MAPPING, GROUP_SECURITY_INFORMATION,
+    OWNER_SECURITY_INFORMATION, PRIVILEGE_SET, PROTECTED_DACL_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY,
+    TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
-    READ_CONTROL, WRITE_DAC,
+    FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_FLAG_OVERLAPPED, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    PIPE_ACCESS_DUPLEX, READ_CONTROL, WRITE_DAC,
 };
 use windows_sys::Win32::System::Pipes::{
     CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 use crate::fs_guard::ensure_no_reparse_components;
 use crate::win_util::{
@@ -78,8 +85,10 @@ pub const IPC_PIPE_BUFFER_BYTES: u32 = 64 * 1024;
 /// Maximum UTF-16 code units we will scan in a Win32-allocated SID/SDDL string.
 const MAX_LOCAL_WIDE_CHARS: usize = 16 * 1024;
 
-/// Well-known SID for `NT AUTHORITY\SYSTEM`.
+/// Well-known SIDs for non-interactive Windows service accounts.
 const SYSTEM_SID: &str = "S-1-5-18";
+const LOCAL_SERVICE_SID: &str = "S-1-5-19";
+const NETWORK_SERVICE_SID: &str = "S-1-5-20";
 
 /// Effective DACL scope applied by [`protect_restricted_directory`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -595,6 +604,195 @@ fn is_valid_sid_string(sid: &str) -> bool {
         && sid
             .bytes()
             .all(|b| b.is_ascii_digit() || b == b'-' || b == b'S')
+}
+
+/// Returns `true` when the current process runs in Windows Session 0 or under a
+/// non-interactive system service account (`LocalSystem` `S-1-5-18`,
+/// `LocalService` `S-1-5-19`, or `NetworkService` `S-1-5-20`) (`v1.10.2`, N-07 fix).
+///
+/// Fails **closed** (`true`) if the process token or session cannot be queried so
+/// privileged service guards never fall open on missing environment variables.
+#[must_use]
+pub fn is_system_or_session_zero() -> bool {
+    let Ok(token) = open_current_process_token() else {
+        // Fail closed when token inspection fails.
+        return true;
+    };
+
+    let mut session_id: u32 = u32::MAX;
+    let mut returned: u32 = 0;
+    // SAFETY: `token` is a live handle with `TOKEN_QUERY`; `session_id` is a
+    // properly aligned 4-byte stack local matching `TokenSessionId`.
+    let session_ok = unsafe {
+        GetTokenInformation(
+            raw_handle(&token),
+            TokenSessionId,
+            (&mut session_id as *mut u32).cast(),
+            size_of::<u32>() as u32,
+            &mut returned,
+        )
+    };
+    if session_ok == 0 || session_id == 0 {
+        return true;
+    }
+
+    match current_process_user_sid(&token) {
+        Ok(sid) => matches!(
+            sid.as_str(),
+            SYSTEM_SID | LOCAL_SERVICE_SID | NETWORK_SERVICE_SID
+        ),
+        // Fail closed when SID lookup fails.
+        Err(_) => true,
+    }
+}
+
+/// Verifies via Win32 `AccessCheck` that the local IPC client identified by
+/// `client_pid` has `FILE_READ_DATA` permission on `path` (`v1.10.2`, N-04 fix).
+///
+/// Prevents a lower-privileged local user connecting directly to the privileged
+/// daemon Named Pipe from using `InspectFileAuthenticity` as a SYSTEM hash oracle
+/// against files their own token cannot read.
+pub fn verify_pid_can_read_file(client_pid: u32, path: &Path) -> Result<(), S8Error> {
+    if client_pid == 0 {
+        return Err(S8Error::Platform(
+            "無法驗證 IPC 呼叫端身分，已拒絕存取此檔案".to_string(),
+        ));
+    }
+    // Same process (e.g. embedded tests or in-process calls) already holds its own token.
+    // SAFETY: `GetCurrentProcessId` is a pure Win32 query.
+    if client_pid == unsafe { GetCurrentProcessId() } {
+        return Ok(());
+    }
+
+    // 1. Open caller process and duplicate its primary token into an impersonation token.
+    // SAFETY: `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` opens a read-only
+    // handle to `client_pid`, immediately wrapped in `OwnedHandle`.
+    let raw_proc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client_pid) };
+    if raw_proc.is_null() {
+        return Err(S8Error::Platform(format!(
+            "無法驗證呼叫端行程權限（PID {client_pid}）：{}",
+            io::Error::last_os_error()
+        )));
+    }
+    // SAFETY: `raw_proc` is a freshly opened, non-null Win32 process handle.
+    let proc_handle = unsafe { OwnedHandle::from_raw_handle(raw_proc as RawHandle) };
+
+    let mut raw_primary: HANDLE = ptr::null_mut();
+    // SAFETY: `proc_handle` is a valid process handle; requesting `TOKEN_DUPLICATE | TOKEN_QUERY`.
+    let ok = unsafe {
+        OpenProcessToken(
+            raw_handle(&proc_handle),
+            TOKEN_DUPLICATE | TOKEN_QUERY,
+            &mut raw_primary,
+        )
+    };
+    if ok == 0 || raw_primary.is_null() {
+        return Err(S8Error::Platform(format!(
+            "無法讀取呼叫端存取權杖（PID {client_pid}）：{}",
+            io::Error::last_os_error()
+        )));
+    }
+    // SAFETY: `raw_primary` is a freshly opened, non-null token handle.
+    let primary_token = unsafe { OwnedHandle::from_raw_handle(raw_primary as RawHandle) };
+
+    let mut raw_imp: HANDLE = ptr::null_mut();
+    // SAFETY: `DuplicateToken` creates a `SecurityImpersonation` token required by `AccessCheck`.
+    let ok = unsafe {
+        DuplicateToken(
+            raw_handle(&primary_token),
+            SecurityImpersonation,
+            &mut raw_imp,
+        )
+    };
+    if ok == 0 || raw_imp.is_null() {
+        return Err(S8Error::Platform(format!(
+            "無法複製呼叫端權杖以執行權限核對：{}",
+            io::Error::last_os_error()
+        )));
+    }
+    // SAFETY: `raw_imp` is a freshly duplicated, non-null impersonation token handle.
+    let imp_token = unsafe { OwnedHandle::from_raw_handle(raw_imp as RawHandle) };
+
+    // 2. Open the target file safely (no reparse point following) to read its security descriptor.
+    let abs = absolute_path(path)?;
+    ensure_no_reparse_components(&abs)?;
+    let wide = WidePath::verbatim(&abs)?;
+    let file_handle = create_file(
+        &wide,
+        READ_CONTROL | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT,
+    )
+    .map_err(S8Error::Io)?;
+
+    let info = handle_information(&file_handle)?;
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(S8Error::ReparsePointBlocked {
+            path: path.to_path_buf(),
+        });
+    }
+    verify_handle_path(&file_handle, &abs, path)?;
+
+    let mut raw_sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    // SAFETY: `file_handle` has `READ_CONTROL`; `GetSecurityInfo` allocates `raw_sd` via
+    // `LocalAlloc` which we immediately wrap in `LocalSecurityDescriptor`.
+    let status = unsafe {
+        GetSecurityInfo(
+            raw_handle(&file_handle),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut raw_sd,
+        )
+    };
+    if status != ERROR_SUCCESS || raw_sd.is_null() {
+        return Err(S8Error::Io(io::Error::from_raw_os_error(status as i32)));
+    }
+    let sd = LocalSecurityDescriptor(raw_sd);
+
+    // 3. Perform kernel-equivalent DACL evaluation for `FILE_READ_DATA`.
+    let generic_mapping = GENERIC_MAPPING {
+        GenericRead: FILE_GENERIC_READ,
+        GenericWrite: FILE_GENERIC_WRITE,
+        GenericExecute: FILE_GENERIC_EXECUTE,
+        GenericAll: FILE_ALL_ACCESS,
+    };
+    // SAFETY: `PRIVILEGE_SET` is a plain Win32 C struct of integers; zero-initialization is valid.
+    let mut priv_set: PRIVILEGE_SET = unsafe { std::mem::zeroed() };
+    let mut priv_set_len = u32::try_from(size_of::<PRIVILEGE_SET>()).unwrap_or(0);
+    let mut granted_access: u32 = 0;
+    let mut access_status: i32 = 0;
+
+    // SAFETY: `sd.0` contains Owner, Group, and DACL; `imp_token` is a valid
+    // `SecurityImpersonation` token; all output pointers point to valid stack locals.
+    let ok = unsafe {
+        AccessCheck(
+            sd.0,
+            raw_handle(&imp_token),
+            FILE_READ_DATA,
+            &generic_mapping,
+            &mut priv_set,
+            &mut priv_set_len,
+            &mut granted_access,
+            &mut access_status,
+        )
+    };
+    if ok == 0 {
+        return Err(S8Error::Platform(format!(
+            "檔案權限核對失敗：{}",
+            io::Error::last_os_error()
+        )));
+    }
+    if access_status == 0 {
+        return Err(S8Error::Platform(
+            "目前登入使用者無權讀取此檔案，已拒絕檢驗以防止跨權限資訊洩漏".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn build_restricted_dir_sddl() -> Result<(String, DirectoryAclScope), S8Error> {

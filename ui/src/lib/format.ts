@@ -227,6 +227,17 @@ export function localizeShieldAlert(
     };
   }
 
+  if (shieldType === "clipboard_clickfix_suspicious") {
+    const cleanAction = safeDisplay(actionTaken);
+    return {
+      text:
+        lang === "zh-TW"
+          ? `剪貼簿腳本提醒（${cleanPath}）：${cleanAction}`
+          : `Clipboard Script Reminder (${cleanPath}): ${cleanAction}`,
+      tone: "warn",
+    };
+  }
+
   const cleanAction = safeDisplay(actionTaken);
   const shieldLabel =
     lang === "zh-TW"
