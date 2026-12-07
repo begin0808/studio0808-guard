@@ -22,11 +22,12 @@ pub use config::{
 };
 pub use error::S8Error;
 pub use ipc::{
-    decode_ndjson, encode_ndjson, DaemonStatus, FrozenProcessInfo, HostsAuditSummary,
-    HostsEntryItem, IpcEvent, IpcRequest, IpcResponse, MemoryScanFinding, MemoryScanSummary,
-    NetworkAuditSummary, NetworkConnectionItem, ProcessAuditSummary, ProcessMasqueradeItem,
-    SecurityPostureCheck, SecurityPostureReport, StartupAuditItem, IPC_PAYLOAD_LIMIT_ERROR,
-    MAX_IPC_MESSAGE_BYTES,
+    decode_ndjson, encode_ndjson, ClipboardInspectionResult, DaemonStatus, FileAuthenticityReport,
+    FrozenProcessInfo, HostsAuditSummary, HostsEntryItem, IpcEvent, IpcRequest, IpcResponse,
+    MemoryScanFinding, MemoryScanSummary, NetworkAuditSummary, NetworkConnectionItem,
+    ProcessAuditSummary, ProcessMasqueradeItem, SafeCleanupCategory, SafeCleanupSummary,
+    SecurityPostureCheck, SecurityPostureReport, StartupAuditItem, UsbRescueSummary,
+    IPC_PAYLOAD_LIMIT_ERROR, MAX_IPC_MESSAGE_BYTES,
 };
 pub use quarantine::QuarantineEntry;
 pub use scan::{

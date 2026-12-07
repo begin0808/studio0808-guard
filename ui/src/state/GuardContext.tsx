@@ -32,7 +32,9 @@ import { buildSecurityReportCsv, buildSecurityReportHtml, buildSecurityReportJso
 import type {
   AppConfig,
   AppUpdateOutcome,
+  ClipboardInspectionResult,
   DaemonStatus,
+  FileAuthenticityReport,
   FileScanReport,
   FrozenProcessInfo,
   HostsAuditSummary,
@@ -42,11 +44,13 @@ import type {
   NetworkAuditSummary,
   ProcessAuditSummary,
   QuarantineEntry,
+  SafeCleanupSummary,
   ScanSummary,
   ScanType,
   SecurityPostureReport,
   StartupAuditItem,
   UiError,
+  UsbRescueSummary,
 } from "../lib/types";
 import { KEYS, isArray, isNumber, loadJson, loadString, save } from "./storage";
 
@@ -131,6 +135,18 @@ interface GuardState {
   hostsAudit: HostsAuditSummary | null;
   auditingHosts: boolean;
   resettingHosts: boolean;
+  removableDrives: string[];
+  loadingDrives: boolean;
+  usbRescueResult: UsbRescueSummary | null;
+  rescuingUsb: boolean;
+  fixingPostureId: string | null;
+  clipboardResult: ClipboardInspectionResult | null;
+  inspectingClipboard: boolean;
+  fileAuthReport: FileAuthenticityReport | null;
+  inspectingFileAuth: boolean;
+  safeCleanup: SafeCleanupSummary | null;
+  scanningCleanup: boolean;
+  runningCleanup: boolean;
   draggingFiles: boolean;
   launching: boolean;
   launchInfo: LaunchInfo | null;
@@ -170,6 +186,14 @@ interface GuardActions {
   runProcessAudit: () => Promise<void>;
   runHostsAudit: () => Promise<void>;
   resetHostsFile: () => Promise<void>;
+  refreshRemovableDrives: () => Promise<void>;
+  rescueUsbDrive: (driveRoot: string) => Promise<void>;
+  applyPostureFix: (checkId: string) => Promise<void>;
+  inspectClipboardNow: () => Promise<void>;
+  clearClipboardNow: () => Promise<void>;
+  pickAndInspectFileAuthenticity: () => Promise<void>;
+  scanSafeCleanupNow: () => Promise<void>;
+  runSafeCleanupNow: () => Promise<void>;
   pauseRealtime: (minutes: number) => Promise<void>;
   resumeRealtime: () => Promise<void>;
   openVirusTotal: (sha256: string) => Promise<void>;
@@ -269,6 +293,18 @@ export function GuardProvider({ children }: { children: ReactNode }) {
   const [hostsAudit, setHostsAudit] = useState<HostsAuditSummary | null>(null);
   const [auditingHosts, setAuditingHosts] = useState(false);
   const [resettingHosts, setResettingHosts] = useState(false);
+  const [removableDrives, setRemovableDrives] = useState<string[]>([]);
+  const [loadingDrives, setLoadingDrives] = useState(false);
+  const [usbRescueResult, setUsbRescueResult] = useState<UsbRescueSummary | null>(null);
+  const [rescuingUsb, setRescuingUsb] = useState(false);
+  const [fixingPostureId, setFixingPostureId] = useState<string | null>(null);
+  const [clipboardResult, setClipboardResult] = useState<ClipboardInspectionResult | null>(null);
+  const [inspectingClipboard, setInspectingClipboard] = useState(false);
+  const [fileAuthReport, setFileAuthReport] = useState<FileAuthenticityReport | null>(null);
+  const [inspectingFileAuth, setInspectingFileAuth] = useState(false);
+  const [safeCleanup, setSafeCleanup] = useState<SafeCleanupSummary | null>(null);
+  const [scanningCleanup, setScanningCleanup] = useState(false);
+  const [runningCleanup, setRunningCleanup] = useState(false);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchInfo, setLaunchInfo] = useState<LaunchInfo | null>(null);
@@ -1073,6 +1109,157 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     }
   }, [resettingHosts, toast, toastError]);
 
+  const refreshRemovableDrives = useCallback(async () => {
+    if (loadingDrives) return;
+    setLoadingDrives(true);
+    try {
+      const drives = await api.listRemovableDrives();
+      setRemovableDrives(drives);
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setLoadingDrives(false);
+    }
+  }, [loadingDrives, toastError]);
+
+  const rescueUsbDrive = useCallback(
+    async (driveRoot: string) => {
+      if (rescuingUsb) return;
+      setRescuingUsb(true);
+      try {
+        const summary = await api.rescueUsbDrive(driveRoot);
+        setUsbRescueResult(summary);
+        toast(
+          "success",
+          tNow("usbRescueDoneToast", {
+            drive: summary.drive_root,
+            folders: summary.unhidden_folders,
+            files: summary.unhidden_files,
+            lures: summary.quarantined_lures,
+          }),
+        );
+        if (summary.quarantined_lures > 0) void refreshQuarantine();
+      } catch (err) {
+        toastError(err);
+      } finally {
+        setRescuingUsb(false);
+      }
+    },
+    [rescuingUsb, refreshQuarantine, toast, toastError],
+  );
+
+  const applyPostureFix = useCallback(
+    async (checkId: string) => {
+      if (fixingPostureId) return;
+      setFixingPostureId(checkId);
+      try {
+        const outcome = await api.applyPostureFix(checkId);
+        toast("success", langRef.current === "zh-TW" ? outcome.messageZh : outcome.messageEn);
+        const refreshed = await api.auditSecurityPosture();
+        setPostureReport(refreshed);
+      } catch (err) {
+        toastError(err);
+      } finally {
+        setFixingPostureId(null);
+      }
+    },
+    [fixingPostureId, toast, toastError],
+  );
+
+  const inspectClipboardNow = useCallback(async () => {
+    if (inspectingClipboard) return;
+    setInspectingClipboard(true);
+    try {
+      const res = await api.inspectClipboard();
+      setClipboardResult(res);
+      if (res.threat_detected) {
+        toast("warn", langRef.current === "zh-TW" ? (res.reason_zh ?? tNow("clipboardThreatToast")) : (res.reason_en ?? tNow("clipboardThreatToast")));
+      } else {
+        toast("success", tNow("clipboardCleanToast"));
+      }
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setInspectingClipboard(false);
+    }
+  }, [inspectingClipboard, toast, toastError]);
+
+  const clearClipboardNow = useCallback(async () => {
+    try {
+      await api.clearClipboard();
+      setClipboardResult({
+        threat_detected: false,
+        threat_type: null,
+        risk_level: "safe",
+        reason_zh: null,
+        reason_en: null,
+        snippet_preview: null,
+      });
+      toast("success", tNow("clipboardClearedToast"));
+    } catch (err) {
+      toastError(err);
+    }
+  }, [toast, toastError]);
+
+  const pickAndInspectFileAuthenticity = useCallback(async () => {
+    if (inspectingFileAuth) return;
+    let filePath: string | null = null;
+    try {
+      const picked = await openDialog({
+        directory: false,
+        multiple: false,
+        title: tNow("fileAuthPickTitle"),
+      });
+      filePath = Array.isArray(picked) ? (picked[0] ?? null) : picked;
+    } catch (err) {
+      toastError(err);
+      return;
+    }
+    if (!filePath) return;
+    setInspectingFileAuth(true);
+    try {
+      const report = await api.inspectFileAuthenticity(filePath);
+      setFileAuthReport(report);
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setInspectingFileAuth(false);
+    }
+  }, [inspectingFileAuth, toastError]);
+
+  const scanSafeCleanupNow = useCallback(async () => {
+    if (scanningCleanup || runningCleanup) return;
+    setScanningCleanup(true);
+    try {
+      const summary = await api.scanSafeCleanup();
+      setSafeCleanup(summary);
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setScanningCleanup(false);
+    }
+  }, [scanningCleanup, runningCleanup, toastError]);
+
+  const runSafeCleanupNow = useCallback(async () => {
+    if (runningCleanup || scanningCleanup) return;
+    setRunningCleanup(true);
+    try {
+      const summary = await api.runSafeCleanup();
+      setSafeCleanup(summary);
+      toast(
+        "success",
+        tNow("cleanupDoneToast", {
+          files: summary.total_files.toLocaleString(),
+          size: formatBytes(summary.total_bytes),
+        }),
+      );
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setRunningCleanup(false);
+    }
+  }, [runningCleanup, scanningCleanup, toast, toastError]);
+
   const pauseRealtime = useCallback(
     async (minutes: number) => {
       try {
@@ -1216,7 +1403,7 @@ export function GuardProvider({ children }: { children: ReactNode }) {
         if (!target) return;
         const payload = {
           generatedAt: new Date().toISOString(),
-          appVersion: statusRef.current?.version ?? "1.8.0",
+          appVersion: statusRef.current?.version ?? "1.10.0",
           lang: langRef.current,
           status: statusRef.current,
           history: historyRef.current,
@@ -1434,6 +1621,18 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     hostsAudit,
     auditingHosts,
     resettingHosts,
+    removableDrives,
+    loadingDrives,
+    usbRescueResult,
+    rescuingUsb,
+    fixingPostureId,
+    clipboardResult,
+    inspectingClipboard,
+    fileAuthReport,
+    inspectingFileAuth,
+    safeCleanup,
+    scanningCleanup,
+    runningCleanup,
     draggingFiles,
     launching,
     launchInfo,
@@ -1473,6 +1672,14 @@ export function GuardProvider({ children }: { children: ReactNode }) {
     runProcessAudit,
     runHostsAudit,
     resetHostsFile,
+    refreshRemovableDrives,
+    rescueUsbDrive,
+    applyPostureFix,
+    inspectClipboardNow,
+    clearClipboardNow,
+    pickAndInspectFileAuthenticity,
+    scanSafeCleanupNow,
+    runSafeCleanupNow,
     pauseRealtime,
     resumeRealtime,
     openVirusTotal,

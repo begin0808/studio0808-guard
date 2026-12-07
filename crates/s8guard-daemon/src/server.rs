@@ -36,6 +36,9 @@ const CLIENT_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// Tick cadence for scheduled scan checks and realtime-pause expiry recovery.
 const SCHEDULED_SCAN_POLL_INTERVAL: Duration = Duration::from_secs(15);
 
+/// Tick cadence for lightweight zero-PII clipboard ClickFix sequence checks.
+const CLIPBOARD_GUARD_POLL_INTERVAL: Duration = Duration::from_secs(3);
+
 /// Running `s8guard-daemon` server instance with a graceful shutdown handle.
 pub struct RunningDaemon {
     endpoint: String,
@@ -151,12 +154,20 @@ async fn run_daemon_supervisor(
         startup_update_delay,
     ));
 
-    // Spawn the background scheduled quick-scan checker (60s local-clock tick).
+    // Spawn the background scheduled quick-scan checker (15s local-clock tick).
     let scan_scheduler_state = Arc::clone(&state);
     let scan_scheduler_shutdown = shutdown_rx.clone();
     let scan_scheduler_handle = tokio::spawn(run_scheduled_scan_scheduler(
         scan_scheduler_state,
         scan_scheduler_shutdown,
+    ));
+
+    // Spawn the lightweight background ClickFix clipboard guard (3s sequence-number check).
+    let clipboard_state = Arc::clone(&state);
+    let clipboard_shutdown = shutdown_rx.clone();
+    let clipboard_handle = tokio::spawn(run_clipboard_guard_monitor(
+        clipboard_state,
+        clipboard_shutdown,
     ));
 
     let mut client_tasks: JoinSet<()> = JoinSet::new();
@@ -204,6 +215,9 @@ async fn run_daemon_supervisor(
     }
     if let Err(err) = scan_scheduler_handle.await {
         warn!(error = %err, "scheduled scan scheduler join error during shutdown");
+    }
+    if let Err(err) = clipboard_handle.await {
+        warn!(error = %err, "clipboard guard monitor join error during shutdown");
     }
 
     // Phase 1: Cancel all active scan jobs and wait for clean completion/drain.
@@ -302,6 +316,30 @@ async fn run_scheduled_scan_scheduler(
             _ = ticker.tick() => {
                 state.check_realtime_pause_expiry().await;
                 state.try_run_scheduled_scan(&mut last_run_local).await;
+            }
+        }
+    }
+}
+
+async fn run_clipboard_guard_monitor(
+    state: Arc<DaemonState>,
+    mut shutdown_rx: watch::Receiver<bool>,
+) {
+    let mut ticker = tokio::time::interval(CLIPBOARD_GUARD_POLL_INTERVAL);
+    ticker.tick().await;
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            biased;
+            changed = shutdown_rx.changed() => {
+                if changed.is_err() || *shutdown_rx.borrow() {
+                    debug!("clipboard guard monitor stopping on shutdown");
+                    break;
+                }
+            }
+            _ = ticker.tick() => {
+                state.check_clipboard_guard().await;
             }
         }
     }

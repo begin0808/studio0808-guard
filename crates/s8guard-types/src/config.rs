@@ -71,6 +71,9 @@ pub struct AppConfig {
     /// Automatically scan newly inserted removable USB drives for USB worms and malware (default `true`).
     #[serde(default = "default_usb_shield_enabled")]
     pub usb_shield_enabled: bool,
+    /// Monitor clipboard locally for ClickFix fake-CAPTCHA malicious shell commands (default `true`, `v1.10.0`).
+    #[serde(default = "default_true")]
+    pub clipboard_guard_enabled: bool,
     /// User-trusted local files or directories excluded from scanning (max 64, `v1.4.0`).
     #[serde(default)]
     pub excluded_paths: Vec<String>,
@@ -207,6 +210,7 @@ impl Default for AppConfig {
             canary_shield_enabled: false,
             behavior_shield_enabled: false,
             usb_shield_enabled: true,
+            clipboard_guard_enabled: true,
             excluded_paths: Vec::new(),
             custom_canary_paths: Vec::new(),
             scheduled_scan_enabled: false,

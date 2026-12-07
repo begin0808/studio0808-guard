@@ -166,6 +166,64 @@ pub struct HostsAuditSummary {
     pub entries: Vec<HostsEntryItem>,
 }
 
+/// Summary returned by one-click removable USB hidden-folder rescue (`v1.10.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsbRescueSummary {
+    pub drive_root: PathBuf,
+    pub unhidden_folders: u32,
+    pub unhidden_files: u32,
+    pub quarantined_lures: u32,
+    pub skipped_system: u32,
+    pub duration_ms: u64,
+    pub rescued_names: Vec<String>,
+}
+
+/// Result of inspecting the Windows clipboard for ClickFix malicious commands (`v1.10.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardInspectionResult {
+    pub threat_detected: bool,
+    pub threat_type: Option<String>,
+    pub risk_level: String,
+    pub reason_zh: Option<String>,
+    pub reason_en: Option<String>,
+    pub snippet_preview: Option<String>,
+}
+
+/// Combined SHA-256, offline Authenticode signature, and scan verdict report (`v1.10.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileAuthenticityReport {
+    pub path: PathBuf,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub signer_status: String,
+    pub signer_subject: Option<String>,
+    pub scan_verdict: ScanVerdict,
+    pub duration_ms: u64,
+}
+
+/// Single cleanable cache category for safe temp/browser cache cleanup (`v1.10.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SafeCleanupCategory {
+    pub id: String,
+    pub label_zh: String,
+    pub label_en: String,
+    pub file_count: u64,
+    pub total_bytes: u64,
+    pub skipped_locked: u64,
+}
+
+/// Dry-run preview or executed cleanup summary (`v1.10.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SafeCleanupSummary {
+    pub executed: bool,
+    pub total_files: u64,
+    pub total_bytes: u64,
+    pub skipped_locked: u64,
+    pub duration_ms: u64,
+    pub categories: Vec<SafeCleanupCategory>,
+}
+
 /// Single Windows host security posture check contributing to the 0–100 health score (`v1.8.0`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecurityPostureCheck {
@@ -177,6 +235,8 @@ pub struct SecurityPostureCheck {
     pub detail_en: String,
     pub remediation_zh: Option<String>,
     pub remediation_en: Option<String>,
+    #[serde(default)]
+    pub fixable: bool,
 }
 
 /// Complete Windows host security posture assessment (0–100 score + letter grade, `v1.8.0`).
@@ -240,6 +300,20 @@ pub enum IpcRequest {
     AuditProcessMasquerading,
     AuditHostsAndDns,
     ResetHostsFile,
+    ListRemovableDrives,
+    RescueUsbDrive {
+        drive_root: PathBuf,
+    },
+    ApplyPostureFix {
+        check_id: String,
+    },
+    InspectClipboard,
+    ClearClipboard,
+    InspectFileAuthenticity {
+        path: PathBuf,
+    },
+    ScanSafeCleanup,
+    RunSafeCleanup,
     ListScanHistory {
         limit: u32,
     },
@@ -311,6 +385,18 @@ pub enum IpcResponse {
     HostsReset {
         backup_path: PathBuf,
     },
+    RemovableDrives {
+        drives: Vec<PathBuf>,
+    },
+    UsbRescued(UsbRescueSummary),
+    PostureFixed {
+        check_id: String,
+        message_zh: String,
+        message_en: String,
+    },
+    ClipboardInspection(ClipboardInspectionResult),
+    FileAuthenticity(FileAuthenticityReport),
+    SafeCleanup(SafeCleanupSummary),
     ScanHistory {
         entries: Vec<ScanSummary>,
     },

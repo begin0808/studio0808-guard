@@ -4,6 +4,15 @@ All notable changes to **Studio0808 Guard** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 Full bilingual release notes are also published at https://begin0808.github.io/studio0808-guard/changelog.html.
 
+## [1.10.0] - 2026-12-07
+
+### Added
+- **USB Hidden-Folder One-Click Rescue** (`s8guard-pal-win/src/usb_rescue.rs`): restores user folders and files hidden by USB shortcut worms (`HIDDEN | SYSTEM` attribute removal) and safely quarantines suspicious root `.lnk` / `autorun.inf` lures while strictly refusing `C:\` and protected OS folders.
+- **Windows Security Posture One-Click Fixes & File Extensions Check** (`s8guard-pal-win/src/posture.rs`): added File Explorer extensions visibility check (`HideFileExt == 0`) to prevent double-extension lures (`.pdf.exe`) and safe allowlisted one-click remediation for File Explorer extensions, legacy SMBv1, Windows Firewall, and SmartScreen.
+- **Anti-ClickFix Clipboard Guard** (`s8guard-pal-win/src/clipboard_guard.rs`): zero-PII RAM-only monitor (using zero-cost `GetClipboardSequenceNumber()` polling) and on-demand inspector/clearer catching fake-CAPTCHA `Win+R` PowerShell/`mshta`/`certutil` downloader cradles.
+- **File Authenticity Card** (`IpcRequest::InspectFileAuthenticity`): pick any local file to inspect its SHA-256 digest, offline Windows Authenticode publisher signature, VirusTotal hash link, and full scan verdict in one card.
+- **Safe Space Cleaner** (`s8guard-pal-win/src/cleaner.rs`): two-step preview & cleanup strictly whitelisted to `%TEMP%` (skipping files < 10 minutes old) and Chrome/Edge/Brave/Firefox regenerable image/code caches — never touching browser passwords, bookmarks, history, or login cookies.
+
 ## [1.9.1] - 2026-12-07
 
 ### Security & Fixes

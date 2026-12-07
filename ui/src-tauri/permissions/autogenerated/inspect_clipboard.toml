@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-inspect-clipboard"
+description = "Enables the inspect_clipboard command without any pre-configured scope."
+commands.allow = ["inspect_clipboard"]
+
+[[permission]]
+identifier = "deny-inspect-clipboard"
+description = "Denies the inspect_clipboard command without any pre-configured scope."
+commands.deny = ["inspect_clipboard"]

@@ -52,6 +52,10 @@ pub mod acl_pipe;
 #[cfg(windows)]
 mod authenticode;
 #[cfg(windows)]
+pub mod cleaner;
+#[cfg(windows)]
+pub mod clipboard_guard;
+#[cfg(windows)]
 pub mod dir_watch;
 #[cfg(windows)]
 pub mod drives;
@@ -84,6 +88,8 @@ pub mod service;
 #[cfg(windows)]
 pub mod startup;
 #[cfg(windows)]
+pub mod usb_rescue;
+#[cfg(windows)]
 mod win_util;
 
 #[cfg(feature = "tokio-pipe")]
@@ -94,6 +100,15 @@ pub use acl_pipe::{
     create_secure_named_pipe_handle, named_pipe_client_pid, protect_restricted_directory,
     query_object_dacl_sddl, validate_local_pipe_name, DirectoryAclScope, DEFAULT_IPC_PIPE_NAME,
     IPC_PIPE_BUFFER_BYTES, IPC_PIPE_SDDL, RESTRICTED_DIR_SDDL_STRICT,
+};
+#[cfg(windows)]
+pub use cleaner::{
+    execute_safe_cleanup, scan_safe_cleanup_targets, RawCleanupCategory, RawSafeCleanupSummary,
+};
+#[cfg(windows)]
+pub use clipboard_guard::{
+    assess_clipboard_text, clear_windows_clipboard, clipboard_sequence_number,
+    inspect_clipboard_for_threats, RawClipboardThreat,
 };
 #[cfg(windows)]
 pub use dir_watch::{DirChange, DirChangeKind, DirectoryWatcher, WatchBatch, WatchFilter};
@@ -117,7 +132,7 @@ pub use net_audit::{
 #[cfg(windows)]
 pub use platform::{is_locked_error, WindowsPlatform};
 #[cfg(windows)]
-pub use posture::{evaluate_windows_posture_checks, posture_grade};
+pub use posture::{apply_posture_remediation, evaluate_windows_posture_checks, posture_grade};
 #[cfg(windows)]
 pub use power::{query_host_environment, HostEnvironmentState};
 #[cfg(windows)]
@@ -148,4 +163,8 @@ pub use service::{
 pub use startup::{
     assess_startup_command_risk, enumerate_startup_entries, extract_executable_from_command,
     RawStartupEntry, MAX_STARTUP_ENTRIES,
+};
+#[cfg(windows)]
+pub use usb_rescue::{
+    rescue_removable_usb_drive, validate_removable_drive_root, RawUsbRescueReport,
 };

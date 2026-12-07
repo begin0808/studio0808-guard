@@ -8,9 +8,10 @@
 use std::sync::{Arc, Mutex};
 
 use s8guard_types::{
-    AppConfig, DaemonStatus, FrozenProcessInfo, HostsAuditSummary, IpcRequest, IpcResponse,
-    MemoryScanSummary, NetworkAuditSummary, ProcessAuditSummary, QuarantineEntry, ScanSummary,
-    ScanType, SecurityPostureReport, StartupAuditItem,
+    AppConfig, ClipboardInspectionResult, DaemonStatus, FileAuthenticityReport, FrozenProcessInfo,
+    HostsAuditSummary, IpcRequest, IpcResponse, MemoryScanSummary, NetworkAuditSummary,
+    ProcessAuditSummary, QuarantineEntry, SafeCleanupSummary, ScanSummary, ScanType,
+    SecurityPostureReport, StartupAuditItem, UsbRescueSummary,
 };
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -125,6 +126,14 @@ pub struct FrozenDispositionOutcome {
 pub struct QuarantinePruneOutcome {
     pub removed_count: u64,
     pub reclaimed_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostureFixOutcome {
+    pub check_id: String,
+    pub message_zh: String,
+    pub message_en: String,
 }
 
 fn unexpected(expected: &str, actual: &IpcResponse) -> UiError {
@@ -530,13 +539,162 @@ pub async fn audit_hosts_and_dns(
 
 /// Backs up the current Windows `hosts` file and restores the clean Microsoft default (`v1.9.0`).
 #[tauri::command]
-pub async fn reset_hosts_file(
-    app: AppHandle,
-    bridge: State<'_, Bridge>,
-) -> UiResult<String> {
+pub async fn reset_hosts_file(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<String> {
     match bridge.request(&app, IpcRequest::ResetHostsFile).await? {
         IpcResponse::HostsReset { backup_path } => Ok(backup_path.display().to_string()),
         other => Err(unexpected("HostsReset", &other)),
+    }
+}
+
+/// Lists mounted removable USB drive roots (`v1.10.0`).
+#[tauri::command]
+pub async fn list_removable_drives(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<Vec<String>> {
+    match bridge
+        .request(&app, IpcRequest::ListRemovableDrives)
+        .await?
+    {
+        IpcResponse::RemovableDrives { drives } => Ok(drives
+            .into_iter()
+            .map(|p| p.display().to_string())
+            .collect()),
+        other => Err(unexpected("RemovableDrives", &other)),
+    }
+}
+
+/// Rescues hidden folders/files on a removable USB drive and quarantines shortcut-worm lures (`v1.10.0`).
+#[tauri::command]
+pub async fn rescue_usb_drive(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    drive_root: String,
+) -> UiResult<UsbRescueSummary> {
+    let drive_root = validate_local_path(&drive_root)?;
+    match bridge
+        .isolated_request(
+            &app,
+            IpcRequest::RescueUsbDrive { drive_root },
+            std::time::Duration::from_secs(30),
+        )
+        .await?
+    {
+        IpcResponse::UsbRescued(summary) => Ok(summary),
+        other => Err(unexpected("UsbRescued", &other)),
+    }
+}
+
+/// Applies an allowlisted Windows security posture one-click fix (`v1.10.0`).
+#[tauri::command]
+pub async fn apply_posture_fix(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    check_id: String,
+) -> UiResult<PostureFixOutcome> {
+    let clean_id = check_id.trim().to_string();
+    if !matches!(
+        clean_id.as_str(),
+        "explorer_extensions" | "smbv1" | "firewall" | "smartscreen"
+    ) {
+        return Err(UiError::InvalidInput(format!(
+            "unsupported posture remediation check_id: {clean_id}"
+        )));
+    }
+    match bridge
+        .request(&app, IpcRequest::ApplyPostureFix { check_id: clean_id })
+        .await?
+    {
+        IpcResponse::PostureFixed {
+            check_id,
+            message_zh,
+            message_en,
+        } => Ok(PostureFixOutcome {
+            check_id,
+            message_zh,
+            message_en,
+        }),
+        other => Err(unexpected("PostureFixed", &other)),
+    }
+}
+
+/// Inspects current Windows clipboard transiently in RAM for ClickFix/malicious shell cradles (`v1.10.0`).
+#[tauri::command]
+pub async fn inspect_clipboard(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<ClipboardInspectionResult> {
+    match bridge.request(&app, IpcRequest::InspectClipboard).await? {
+        IpcResponse::ClipboardInspection(result) => Ok(result),
+        other => Err(unexpected("ClipboardInspection", &other)),
+    }
+}
+
+/// Empties the Windows clipboard safely (`v1.10.0`).
+#[tauri::command]
+pub async fn clear_clipboard(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<()> {
+    match bridge.request(&app, IpcRequest::ClearClipboard).await? {
+        IpcResponse::Ack => Ok(()),
+        other => Err(unexpected("Ack", &other)),
+    }
+}
+
+/// Computes SHA-256, verifies offline Authenticode signature, and scans a chosen local file (`v1.10.0`).
+#[tauri::command]
+pub async fn inspect_file_authenticity(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    path: String,
+) -> UiResult<FileAuthenticityReport> {
+    let path = validate_local_path(&path)?;
+    match bridge
+        .isolated_request(
+            &app,
+            IpcRequest::InspectFileAuthenticity { path },
+            std::time::Duration::from_secs(30),
+        )
+        .await?
+    {
+        IpcResponse::FileAuthenticity(report) => Ok(report),
+        other => Err(unexpected("FileAuthenticity", &other)),
+    }
+}
+
+/// Performs a read-only dry-run scan of safe temporary and browser cache directories (`v1.10.0`).
+#[tauri::command]
+pub async fn scan_safe_cleanup(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<SafeCleanupSummary> {
+    match bridge
+        .isolated_request(
+            &app,
+            IpcRequest::ScanSafeCleanup,
+            std::time::Duration::from_secs(30),
+        )
+        .await?
+    {
+        IpcResponse::SafeCleanup(summary) => Ok(summary),
+        other => Err(unexpected("SafeCleanup", &other)),
+    }
+}
+
+/// Cleans regenerable temp files and browser image/code caches (never touching passwords/cookies/bookmarks, `v1.10.0`).
+#[tauri::command]
+pub async fn run_safe_cleanup(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+) -> UiResult<SafeCleanupSummary> {
+    match bridge
+        .isolated_request(
+            &app,
+            IpcRequest::RunSafeCleanup,
+            std::time::Duration::from_secs(60),
+        )
+        .await?
+    {
+        IpcResponse::SafeCleanup(summary) => Ok(summary),
+        other => Err(unexpected("SafeCleanup", &other)),
     }
 }
 

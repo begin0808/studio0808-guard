@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rescue-usb-drive"
+description = "Enables the rescue_usb_drive command without any pre-configured scope."
+commands.allow = ["rescue_usb_drive"]
+
+[[permission]]
+identifier = "deny-rescue-usb-drive"
+description = "Denies the rescue_usb_drive command without any pre-configured scope."
+commands.deny = ["rescue_usb_drive"]

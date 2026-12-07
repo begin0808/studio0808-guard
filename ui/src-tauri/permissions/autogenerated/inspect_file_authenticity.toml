@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-inspect-file-authenticity"
+description = "Enables the inspect_file_authenticity command without any pre-configured scope."
+commands.allow = ["inspect_file_authenticity"]
+
+[[permission]]
+identifier = "deny-inspect-file-authenticity"
+description = "Denies the inspect_file_authenticity command without any pre-configured scope."
+commands.deny = ["inspect_file_authenticity"]

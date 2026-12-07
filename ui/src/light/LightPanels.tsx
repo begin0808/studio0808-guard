@@ -9,32 +9,38 @@ import {
   Activity,
   BadgeCheck,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   CloudDownload,
   Cpu,
   Database,
   Download,
   ExternalLink,
+  FileCheck2,
   FileKey2,
   FilePlus2,
   FolderInput,
   FolderPlus,
   Gauge,
   Globe,
+  HardDrive,
   Info,
   KeyRound,
   ListChecks,
   Loader2,
   LockKeyhole,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   Upload,
   UserX,
+  Wrench,
   Zap,
 } from "lucide-react";
 import {
@@ -283,6 +289,26 @@ export function ProtectionPanel() {
               checked={!!cfg?.canary_shield_enabled}
               disabled={!connected || !cfg}
               onChange={(v) => void patchConfig({ canary_shield_enabled: v })}
+            />
+          }
+        />
+        <SettingRow
+          title={t("clipboardGuard")}
+          desc={t("clipboardGuardDesc")}
+          statusBadge={
+            cfg
+              ? {
+                  label: (cfg.clipboard_guard_enabled ?? true) ? t("shieldActive") : t("shieldInactive"),
+                  active: cfg.clipboard_guard_enabled ?? true,
+                }
+              : undefined
+          }
+          control={
+            <Toggle
+              label={t("clipboardGuard")}
+              checked={cfg?.clipboard_guard_enabled ?? true}
+              disabled={!connected || !cfg}
+              onChange={(v) => void patchConfig({ clipboard_guard_enabled: v })}
             />
           }
         />
@@ -1081,6 +1107,26 @@ export function ReportsPanel() {
     postureReport,
     auditingPosture,
     runPostureAudit,
+    fixingPostureId,
+    applyPostureFix,
+    removableDrives,
+    loadingDrives,
+    refreshRemovableDrives,
+    usbRescueResult,
+    rescuingUsb,
+    rescueUsbDrive,
+    clipboardResult,
+    inspectingClipboard,
+    inspectClipboardNow,
+    clearClipboardNow,
+    fileAuthReport,
+    inspectingFileAuth,
+    pickAndInspectFileAuthenticity,
+    safeCleanup,
+    scanningCleanup,
+    runningCleanup,
+    scanSafeCleanupNow,
+    runSafeCleanupNow,
     processAudit,
     auditingProcesses,
     runProcessAudit,
@@ -1099,6 +1145,10 @@ export function ReportsPanel() {
     const cls = item.scan_verdict ? verdictClass(item.scan_verdict) : null;
     return cls === "malicious" || cls === "suspicious" || !!item.suspicious_reason;
   }).length;
+
+  useEffect(() => {
+    if (connected) void refreshRemovableDrives();
+  }, [connected]);
 
   const eventKindLabel = (kind: string): string => {
     switch (kind) {
@@ -1335,12 +1385,348 @@ export function ReportsPanel() {
                         <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeCls}`}>
                           {badgeText}
                         </span>
+                        {chk.fixable && chk.status !== "pass" && (
+                          <button
+                            type="button"
+                            disabled={!connected || fixingPostureId !== null}
+                            onClick={() => void applyPostureFix(chk.id)}
+                            className="inline-flex items-center gap-1 rounded-full bg-guard-green px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-guard-green-dark disabled:opacity-50"
+                          >
+                            {fixingPostureId === chk.id ? (
+                              <Loader2 size={11} className="animate-spin" />
+                            ) : (
+                              <Wrench size={11} />
+                            )}
+                            {fixingPostureId === chk.id ? t("postureFixing") : t("postureFixBtn")}
+                          </button>
+                        )}
                       </div>
                     </div>
                     {remediation && <div className="mt-1 font-medium text-amber-700">{remediation}</div>}
                   </li>
                 );
               })}
+            </ul>
+          </div>
+        )}
+      </Section>
+
+      {/* USB Hidden-Folder One-Click Rescue (v1.10.0) */}
+      <Section title={t("usbRescueTitle")} icon={<HardDrive size={16} className="text-guard-green" />}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-[220px] flex-1">
+            <p className="text-xs leading-relaxed text-slate-500">{t("usbRescueDesc")}</p>
+          </div>
+          <button
+            type="button"
+            disabled={!connected || loadingDrives}
+            onClick={() => void refreshRemovableDrives()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-guard-green hover:text-guard-green disabled:opacity-50"
+          >
+            {loadingDrives ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+            {loadingDrives ? t("usbRescueRefreshing") : t("usbRescueRefresh")}
+          </button>
+        </div>
+
+        {removableDrives.length === 0 ? (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 py-4 text-center text-xs text-slate-400">
+            {t("usbRescueNone")}
+          </div>
+        ) : (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {removableDrives.map((drive) => (
+              <button
+                key={drive}
+                type="button"
+                disabled={!connected || rescuingUsb}
+                onClick={() => void rescueUsbDrive(drive)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-50"
+              >
+                {rescuingUsb ? <Loader2 size={13} className="animate-spin" /> : <HardDrive size={13} />}
+                {rescuingUsb ? t("usbRescueRunning") : t("usbRescueAction", { drive })}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {usbRescueResult && (
+          <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/70 p-3.5 text-xs text-emerald-900">
+            <div className="flex items-center gap-2 font-semibold">
+              <CheckCircle2 size={15} className="shrink-0 text-guard-green" />
+              <span>
+                {usbRescueResult.unhidden_folders === 0 &&
+                usbRescueResult.unhidden_files === 0 &&
+                usbRescueResult.quarantined_lures === 0
+                  ? t("usbRescueNothingHidden")
+                  : t("usbRescueSummary", {
+                      drive: usbRescueResult.drive_root,
+                      folders: usbRescueResult.unhidden_folders,
+                      files: usbRescueResult.unhidden_files,
+                      lures: usbRescueResult.quarantined_lures,
+                      skipped: usbRescueResult.skipped_system,
+                      ms: usbRescueResult.duration_ms,
+                    })}
+              </span>
+            </div>
+            {usbRescueResult.rescued_names.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {usbRescueResult.rescued_names.slice(0, 12).map((name, i) => (
+                  <span
+                    key={`${name}-${i}`}
+                    className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700 shadow-xs"
+                  >
+                    <SafeText text={name} />
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Section>
+
+      {/* Clipboard Anti-ClickFix Inspector (v1.10.0) */}
+      <Section title={t("clipboardTitle")} icon={<ClipboardCheck size={16} className="text-guard-green" />}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-[220px] flex-1">
+            <p className="text-xs leading-relaxed text-slate-500">{t("clipboardDesc")}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!connected || inspectingClipboard}
+              onClick={() => void inspectClipboardNow()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-50"
+            >
+              {inspectingClipboard ? <Loader2 size={13} className="animate-spin" /> : <ClipboardCheck size={13} />}
+              {inspectingClipboard ? t("clipboardInspecting") : t("clipboardInspect")}
+            </button>
+            <button
+              type="button"
+              disabled={!connected}
+              onClick={() => void clearClipboardNow()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-rose-300 hover:text-rose-600 disabled:opacity-50"
+            >
+              <Trash2 size={13} />
+              {t("clipboardClear")}
+            </button>
+          </div>
+        </div>
+
+        {clipboardResult === null ? (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 py-4 text-center text-xs text-slate-400">
+            {t("clipboardEmpty")}
+          </div>
+        ) : !clipboardResult.threat_detected ? (
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-3 text-xs font-medium text-emerald-800">
+            <CheckCircle2 size={15} className="shrink-0 text-guard-green" />
+            <span>{t("clipboardClean")}</span>
+          </div>
+        ) : (
+          <div className="mt-3 rounded-xl border border-rose-300 bg-rose-50/70 p-3.5 text-xs text-rose-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-rose-700">
+              <span>
+                {lang === "en"
+                  ? (clipboardResult.reason_en ?? clipboardResult.reason_zh)
+                  : (clipboardResult.reason_zh ?? clipboardResult.reason_en)}
+              </span>
+              {clipboardResult.threat_type && (
+                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 font-mono text-[11px] text-rose-700">
+                  {clipboardResult.threat_type}
+                </span>
+              )}
+            </div>
+            {clipboardResult.snippet_preview && (
+              <div className="mt-1.5 rounded-lg bg-white/90 px-2.5 py-1.5 font-mono text-[11px] text-slate-700 break-all">
+                <SafeText text={clipboardResult.snippet_preview} />
+              </div>
+            )}
+            <div className="mt-2 font-medium text-rose-800">{t("clipboardDangerHint")}</div>
+          </div>
+        )}
+      </Section>
+
+      {/* File Authenticity Card: SHA-256 + Offline Authenticode Signer + Scan Verdict (v1.10.0) */}
+      <Section title={t("fileAuthTitle")} icon={<FileCheck2 size={16} className="text-guard-green" />}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-[220px] flex-1">
+            <p className="text-xs leading-relaxed text-slate-500">{t("fileAuthDesc")}</p>
+          </div>
+          <button
+            type="button"
+            disabled={!connected || inspectingFileAuth}
+            onClick={() => void pickAndInspectFileAuthenticity()}
+            className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-50"
+          >
+            {inspectingFileAuth ? <Loader2 size={14} className="animate-spin" /> : <FileCheck2 size={14} />}
+            {inspectingFileAuth ? t("fileAuthInspecting") : t("fileAuthPickBtn")}
+          </button>
+        </div>
+
+        {fileAuthReport === null ? (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 py-4 text-center text-xs text-slate-400">
+            {t("fileAuthEmpty")}
+          </div>
+        ) : (
+          (() => {
+            const vCls = verdictClass(fileAuthReport.scan_verdict);
+            const signerTone =
+              fileAuthReport.signer_status === "trusted_os" ||
+              fileAuthReport.signer_status === "trusted_third_party"
+                ? "bg-emerald-100 text-emerald-700"
+                : fileAuthReport.signer_status === "invalid"
+                  ? "bg-rose-100 text-rose-700"
+                  : "bg-amber-100 text-amber-800";
+            const signerLabel =
+              fileAuthReport.signer_status === "trusted_os"
+                ? t("fileAuthSignerOs")
+                : fileAuthReport.signer_status === "trusted_third_party"
+                  ? t("fileAuthSignerThirdParty")
+                  : fileAuthReport.signer_status === "invalid"
+                    ? t("fileAuthSignerInvalid")
+                    : t("fileAuthSignerUnsigned");
+            return (
+              <div className="mt-3 space-y-2 rounded-xl border border-slate-200/80 bg-white p-3.5 text-xs shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <SafeText text={fileAuthReport.file_name} className="text-sm font-bold text-slate-800" />
+                    <SafeText
+                      text={fileAuthReport.path}
+                      title
+                      className="selectable mt-0.5 block truncate font-mono text-[11px] text-slate-500"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${signerTone}`}>
+                      {signerLabel}
+                    </span>
+                    <span
+                      className={[
+                        "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                        vCls === "malicious"
+                          ? "bg-rose-100 text-rose-700"
+                          : vCls === "suspicious"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-emerald-100 text-emerald-700",
+                      ].join(" ")}
+                    >
+                      {vCls === "malicious"
+                        ? `${t("fileAuthMalicious")} (${threatName(fileAuthReport.scan_verdict)})`
+                        : vCls === "suspicious"
+                          ? `${t("fileAuthSuspicious")} (${threatName(fileAuthReport.scan_verdict)})`
+                          : t("fileAuthClean")}
+                    </span>
+                    {(vCls === "malicious" || vCls === "suspicious") && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void quarantineDirectFile(
+                            fileAuthReport.path,
+                            threatName(fileAuthReport.scan_verdict),
+                          )
+                        }
+                        className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                      >
+                        {t("quarantine")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {fileAuthReport.signer_subject && (
+                  <div className="text-slate-600">
+                    <span className="font-semibold text-slate-500">{t("fileAuthPublisher")}：</span>
+                    <SafeText text={fileAuthReport.signer_subject} className="selectable font-mono text-[11px]" />
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500">
+                  <span className="font-semibold text-slate-400">SHA-256:</span>
+                  <span className="selectable break-all text-slate-700">{fileAuthReport.sha256}</span>
+                  <CopyButton text={fileAuthReport.sha256} />
+                  <button
+                    type="button"
+                    onClick={() => void openVirusTotal(fileAuthReport.sha256)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-guard-green hover:text-guard-green"
+                  >
+                    <ExternalLink size={10} />
+                    {t("openVirusTotal")}
+                  </button>
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {formatBytes(fileAuthReport.size_bytes)} · {fileAuthReport.duration_ms} ms
+                </div>
+              </div>
+            );
+          })()
+        )}
+      </Section>
+
+      {/* Safe Space Cleaner: %TEMP% & Browser Caches Only (v1.10.0) */}
+      <Section title={t("cleanupTitle")} icon={<Sparkles size={16} className="text-guard-green" />}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-[220px] flex-1">
+            <p className="text-xs leading-relaxed text-slate-500">{t("cleanupDesc")}</p>
+            <p className="mt-1 text-xs font-medium text-emerald-700">{t("cleanupSafetyNote")}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!connected || scanningCleanup || runningCleanup}
+              onClick={() => void scanSafeCleanupNow()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-guard-green hover:text-guard-green disabled:opacity-50"
+            >
+              {scanningCleanup ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
+              {scanningCleanup ? t("cleanupScanning") : t("cleanupScanBtn")}
+            </button>
+            <button
+              type="button"
+              disabled={!connected || runningCleanup || scanningCleanup}
+              onClick={() => void runSafeCleanupNow()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-guard-green px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-guard-green-dark disabled:opacity-50"
+            >
+              {runningCleanup ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+              {runningCleanup ? t("cleanupRunning") : t("cleanupRunBtn")}
+            </button>
+          </div>
+        </div>
+
+        {safeCleanup === null ? (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 py-4 text-center text-xs text-slate-400">
+            {t("cleanupEmpty")}
+          </div>
+        ) : (
+          <div className="mt-3 space-y-2">
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
+              <CheckCircle2 size={15} className="shrink-0 text-guard-green" />
+              <span>
+                {safeCleanup.total_files === 0
+                  ? t("cleanupZero")
+                  : safeCleanup.executed
+                    ? t("cleanupDoneStats", {
+                        files: safeCleanup.total_files.toLocaleString(),
+                        size: formatBytes(safeCleanup.total_bytes),
+                        locked: safeCleanup.skipped_locked.toLocaleString(),
+                        ms: safeCleanup.duration_ms,
+                      })
+                    : t("cleanupPreviewStats", {
+                        files: safeCleanup.total_files.toLocaleString(),
+                        size: formatBytes(safeCleanup.total_bytes),
+                        ms: safeCleanup.duration_ms,
+                      })}
+              </span>
+            </div>
+            <ul className="space-y-1.5">
+              {safeCleanup.categories.map((cat) => (
+                <li
+                  key={cat.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/70 bg-white px-3.5 py-2.5 text-xs"
+                >
+                  <span className="font-medium text-slate-700">
+                    {lang === "en" ? cat.label_en : cat.label_zh}
+                  </span>
+                  <span className="font-mono text-slate-600">
+                    {cat.file_count.toLocaleString()} · {formatBytes(cat.total_bytes)}
+                  </span>
+                </li>
+              ))}
             </ul>
           </div>
         )}

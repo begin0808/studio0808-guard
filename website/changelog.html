@@ -548,8 +548,9 @@
         <label for="ver-select" data-i18n="verSelectLbl">切換檢視版本</label>
         <div class="ver-select-wrap">
           <select id="ver-select" class="ver-select" aria-label="選擇版本">
-            <option value="all" data-i18n="verOptAll">全部版本（共 11 個版本）</option>
-            <option value="v1.9.1" data-i18n="jumpLatest">v1.9.1（最新）</option>
+            <option value="all" data-i18n="verOptAll">全部版本（共 12 個版本）</option>
+            <option value="v1.10.0" data-i18n="jumpLatest">v1.10.0（最新）</option>
+            <option value="v1.9.1">v1.9.1</option>
             <option value="v1.9.0">v1.9.0</option>
             <option value="v1.8.0">v1.8.0</option>
             <option value="v1.7.0">v1.7.0</option>
@@ -569,12 +570,36 @@
     </section>
 
     <section class="timeline" aria-label="歷代版本紀錄">
+      <!-- v1.10.0 -->
+      <article id="v1.10.0" class="release-card is-latest">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v1.10.0</span>
+            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
+            <span class="rel-date" data-i18n="date1100">2026 年 12 月 7 日</span>
+            <div class="rel-headline" data-i18n="hl1100">隨身碟隱藏資料夾一鍵救援、安全體檢一鍵修復與副檔名檢查、反 ClickFix 剪貼簿防護、檔案真身檢驗卡片與安全空間清理</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v1.10.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.10.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span data-i18n="dl1100">下載 v1.10.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li><span class="tag new" data-i18n="tagNew">新增</span><div><strong data-i18n="c1100_1t">隨身碟隱藏資料夾一鍵救援（USB 捷徑病毒急救）</strong><span data-i18n="c1100_1d">：專治隨身碟中捷徑病毒導致整個資料夾「消失不見」的狀況，嚴格驗證可卸除式 USB 磁碟（拒絕操作 C 槽與系統保護目錄），一鍵解除隱藏與系統屬性，並將可疑根目錄 .lnk／autorun.inf 惡意誘餌安全送入加密隔離區。</span></div></li>
+          <li><span class="tag new" data-i18n="tagNew">新增</span><div><strong data-i18n="c1100_2t">Windows 安全體檢「一鍵修復」與檔案總管顯示副檔名檢查</strong><span data-i18n="c1100_2d">：安全體檢新增「檔案總管是否顯示副檔名」檢查（防範 .pdf.exe 雙副檔名偽裝），並針對顯示副檔名、停用舊版 SMBv1、開啟 Windows 防火牆與 SmartScreen 提供安全白名單一鍵修復按鈕。</span></div></li>
+          <li><span class="tag new" data-i18n="tagNew">新增</span><div><strong data-i18n="c1100_3t">剪貼簿惡意指令防護（反 ClickFix 假驗證碼釣魚）</strong><span data-i18n="c1100_3d">：即時於本機記憶體偵測網頁偷塞的 PowerShell／mshta／certutil 惡意指令並發出警報，提供手動檢驗與一鍵清空剪貼簿功能；全程零個資紀錄、絕不儲存或上傳一般剪貼簿內容。</span></div></li>
+          <li><span class="tag new" data-i18n="tagNew">新增</span><div><strong data-i18n="c1100_4t">檔案真身檢驗卡片（SHA-256 ＋ 離線數位簽章發行者 ＋ 掃描判定）</strong><span data-i18n="c1100_4d">：挑選任一下載檔或安裝檔，即可在單一卡片一次查看 Windows 離線 Authenticode 發行者數位簽章、SHA-256 檢查碼（含複製與 VirusTotal 連結）與完整防毒掃描判定。</span></div></li>
+          <li><span class="tag new" data-i18n="tagNew">新增</span><div><strong data-i18n="c1100_5t">安全空間清理（純清 %TEMP% 與瀏覽器圖片／程式快取）</strong><span data-i18n="c1100_5d">：支援先預覽後清理 Windows 使用者暫存檔（略過 10 分鐘內使用中檔案）及 Chrome／Edge／Brave／Firefox 網頁與程式快取，嚴格拒絕符號連結且絕不觸碰密碼、書籤、瀏覽紀錄與登入狀態。</span></div></li>
+        </ul>
+      </article>
+
       <!-- v1.9.1 -->
-      <article id="v1.9.1" class="release-card is-latest">
+      <article id="v1.9.1" class="release-card">
         <div class="rel-header">
           <div class="rel-title-group">
             <span class="rel-ver">v1.9.1</span>
-            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
             <span class="rel-date" data-i18n="date191">2026 年 12 月 7 日</span>
             <div class="rel-headline" data-i18n="hl191">內建 YARA-X 規則動態 XOR 遮罩（執行檔零明文惡意特徵防他牌防毒誤殺）與共存相容性強化</div>
           </div>
@@ -987,7 +1012,7 @@
         <a href="./" data-i18n="footHome">官網首頁</a>
         <a href="https://github.com/begin0808/studio0808-guard" data-i18n="navRepo">原始碼庫</a>
         <a href="https://github.com/begin0808/studio0808-guard/releases" data-i18n="footReleases">版本下載</a>
-        <a href="https://github.com/begin0808/studio0808-guard/issues" data-i18n="footIssues">誤報申訴</a>
+        <a href="https://github.com/begin0808/studio0808-guard/issues" data-i18n="footIssues">誤報回報</a>
       </div>
     </div>
   </footer>
@@ -1008,12 +1033,25 @@
         pageTitle: "Release Notes & Changelog",
         pageSub: "Full history of new features, UI improvements, and security fixes across every official Studio0808 Guard release.",
         verSelectLbl: "Select version",
-        verOptAll: "All versions (11 releases)",
-        jumpLatest: "v1.9.1 (Latest)",
+        verOptAll: "All versions (12 releases)",
+        jumpLatest: "v1.10.0 (Latest)",
         latestBadge: "Latest",
         tagNew: "New",
         tagImp: "Improved",
         tagFix: "Fixed",
+        date1100: "Dec 7, 2026",
+        hl1100: "USB Hidden-Folder One-Click Rescue, Security Posture One-Click Fixes & File Extensions Check, Anti-ClickFix Clipboard Guard, File Authenticity Inspector & Safe Space Cleaner",
+        dl1100: "Download v1.10.0 Installer",
+        c1100_1t: "USB Hidden-Folder One-Click Rescue (Shortcut Worm Fix)",
+        c1100_1d: ": Recovers user folders and files hidden by USB shortcut worms (clears Hidden+System attributes) and safely quarantines suspicious root .lnk / autorun.inf lures while strictly refusing C:\\ and protected OS directories.",
+        c1100_2t: "Windows Security Posture One-Click Fixes & File Extensions Check",
+        c1100_2d: ": Adds a File Explorer extensions visibility check (preventing double-extension .pdf.exe lures) plus safe allowlisted one-click fixes for File Extensions, legacy SMBv1, Windows Firewall, and SmartScreen.",
+        c1100_3t: "Anti-ClickFix Clipboard Malicious Command Guard",
+        c1100_3d: ": Zero-PII RAM-only monitor and on-demand inspector/clearer detecting fake-CAPTCHA Win+R PowerShell/mshta/certutil downloader cradles without ever logging or uploading normal clipboard contents.",
+        c1100_4t: "File Authenticity Inspector Card (SHA-256 + Offline Signer + Verdict)",
+        c1100_4d: ": Inspect any local executable or downloaded file in one card showing offline Windows Authenticode publisher status, SHA-256 digest with VirusTotal link, and full scan verdict.",
+        c1100_5t: "Safe Space Cleaner (Temp & Browser Caches Only)",
+        c1100_5d: ": Two-step preview and cleanup strictly limited to %TEMP% (skipping files < 10m old) and Chrome/Edge/Brave/Firefox regenerable caches — never touching passwords, bookmarks, history, or login cookies.",
         date191: "Dec 7, 2026",
         hl191: "Rotating-XOR Masked Built-in YARA-X Rules (Zero Plaintext Malware Indicators in Binaries for Third-Party AV Coexistence)",
         dl191: "Download v1.9.1 Installer",

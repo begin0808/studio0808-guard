@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -19,13 +19,14 @@ use s8guard_core::{
     DirectoryScanOptions, EngineSnapshot, QuarantineConfig, QuarantineVault, RestoreOptions,
     ScanEngine, ScanHistoryStore, SignatureHashStore, YaraEngine, YaraRuleSource,
 };
-use s8guard_pal::PlatformSecurity;
+use s8guard_pal::{PlatformSecurity, SignatureTrust};
 use s8guard_types::{
-    AppConfig, DaemonStatus, FrozenProcessInfo, HostsAuditSummary, HostsEntryItem, IpcEvent,
-    IpcRequest, IpcResponse, MemoryScanFinding, MemoryScanSummary, NetworkAuditSummary,
-    NetworkConnectionItem, ProcessAuditSummary, ProcessMasqueradeItem, S8Error, ScanSummary,
-    ScanType, ScanVerdict, SecurityPostureCheck, SecurityPostureReport, StartupAuditItem,
-    ThreatSeverity, MAX_EXCLUDED_PATHS,
+    AppConfig, ClipboardInspectionResult, DaemonStatus, FileAuthenticityReport, FrozenProcessInfo,
+    HostsAuditSummary, HostsEntryItem, IpcEvent, IpcRequest, IpcResponse, MemoryScanFinding,
+    MemoryScanSummary, NetworkAuditSummary, NetworkConnectionItem, ProcessAuditSummary,
+    ProcessMasqueradeItem, S8Error, SafeCleanupCategory, SafeCleanupSummary, ScanSummary, ScanType,
+    ScanVerdict, SecurityPostureCheck, SecurityPostureReport, StartupAuditItem, ThreatSeverity,
+    UsbRescueSummary, MAX_EXCLUDED_PATHS,
 };
 use s8guard_updater::{SignatureUpdater, UpdateOptions, VerifyingKey};
 use tokio::sync::{broadcast, Mutex as AsyncMutex};
@@ -187,6 +188,7 @@ pub struct DaemonState {
     realtime_paused_until: Arc<RwLock<Option<DateTime<Utc>>>>,
     last_scheduled_scan_at: Arc<RwLock<Option<DateTime<Utc>>>>,
     c2_blocklist: Arc<RwLock<C2BlocklistCache>>,
+    last_clipboard_seq: Arc<AtomicU32>,
 }
 
 impl DaemonState {
@@ -350,6 +352,7 @@ impl DaemonState {
             realtime_paused_until: Arc::new(RwLock::new(None)),
             last_scheduled_scan_at: Arc::new(RwLock::new(initial_last_sched)),
             c2_blocklist: Arc::new(RwLock::new(initial_c2)),
+            last_clipboard_seq: Arc::new(AtomicU32::new(initial_clipboard_seq())),
         }))
     }
 
@@ -891,6 +894,90 @@ impl DaemonState {
             IpcRequest::ResetHostsFile => {
                 info!(client_pid = ?peer.pid, "AUDIT: ResetHostsFile requested");
                 let resp = self.execute_reset_hosts_file().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ListRemovableDrives => {
+                let resp = self.execute_list_removable_drives().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::RescueUsbDrive { drive_root } => {
+                info!(
+                    drive = %drive_root.display(),
+                    client_pid = ?peer.pid,
+                    "AUDIT: RescueUsbDrive requested"
+                );
+                let resp = self.execute_rescue_usb_drive(drive_root).await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ApplyPostureFix { check_id } => {
+                info!(
+                    check_id = %check_id,
+                    client_pid = ?peer.pid,
+                    "AUDIT: ApplyPostureFix requested"
+                );
+                let resp = self.execute_apply_posture_fix(check_id).await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::InspectClipboard => {
+                let resp = self.execute_inspect_clipboard().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ClearClipboard => {
+                info!(client_pid = ?peer.pid, "AUDIT: ClearClipboard requested");
+                let resp = self.execute_clear_clipboard().await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::InspectFileAuthenticity { path } => {
+                if let Err(err) = validate_daemon_local_path(&path) {
+                    return err_outcome(err);
+                }
+                info!(
+                    path = %path.display(),
+                    client_pid = ?peer.pid,
+                    "InspectFileAuthenticity requested"
+                );
+                let resp = self.execute_inspect_file_authenticity(path).await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::ScanSafeCleanup => {
+                let resp = self.execute_safe_cleanup(false).await;
+                DispatchOutcome {
+                    response: resp,
+                    deferred_scan: None,
+                }
+            }
+
+            IpcRequest::RunSafeCleanup => {
+                info!(client_pid = ?peer.pid, "AUDIT: RunSafeCleanup requested");
+                let resp = self.execute_safe_cleanup(true).await;
                 DispatchOutcome {
                     response: resp,
                     deferred_scan: None,
@@ -1926,6 +2013,7 @@ impl DaemonState {
                     ),
                     remediation_zh: None,
                     remediation_en: None,
+                    fixable: false,
                 }
             } else if active_shields >= 1 || db_ver > 0 {
                 SecurityPostureCheck {
@@ -1944,6 +2032,7 @@ impl DaemonState {
                         "Enable real-time and ransomware canary shields in Protection Settings and update signatures"
                             .to_string(),
                     ),
+                    fixable: false,
                 }
             } else {
                 SecurityPostureCheck {
@@ -1961,6 +2050,7 @@ impl DaemonState {
                     remediation_en: Some(
                         "Turn on real-time shields and update the signature database".to_string(),
                     ),
+                    fixable: false,
                 }
             }
         };
@@ -2146,6 +2236,343 @@ impl DaemonState {
             IpcResponse::Error {
                 message: "hosts reset is only supported on Windows".to_string(),
             }
+        }
+    }
+
+    /// Lightweight live ClickFix clipboard guard tick (`v1.10.0`).
+    /// Only inspects clipboard text transiently in RAM when `GetClipboardSequenceNumber()`
+    /// actually advances, never storing or logging normal clipboard data.
+    pub async fn check_clipboard_guard(self: &Arc<Self>) {
+        #[cfg(windows)]
+        {
+            let enabled = self
+                .current_config()
+                .map(|c| c.clipboard_guard_enabled)
+                .unwrap_or(false);
+            if !enabled {
+                return;
+            }
+            let seq = s8guard_pal_win::clipboard_sequence_number();
+            let prev = self.last_clipboard_seq.swap(seq, Ordering::AcqRel);
+            if seq == 0 || seq == prev {
+                return;
+            }
+            let found = tokio::task::spawn_blocking(s8guard_pal_win::inspect_clipboard_for_threats)
+                .await
+                .ok()
+                .flatten();
+            if let Some(threat) = found {
+                warn!(
+                    threat_type = %threat.threat_type,
+                    risk = %threat.risk_level,
+                    "clipboard guard detected suspicious ClickFix/shell cradle command"
+                );
+                self.publish_event(IpcEvent::ShieldAlert {
+                    shield_type: "clipboard_clickfix".to_string(),
+                    path: PathBuf::from(threat.threat_type),
+                    pid: None,
+                    action_taken: format!("{} ({})", threat.reason_zh, threat.snippet_preview),
+                });
+            }
+        }
+    }
+
+    async fn execute_list_removable_drives(self: &Arc<Self>) -> IpcResponse {
+        #[cfg(windows)]
+        {
+            match tokio::task::spawn_blocking(s8guard_pal_win::list_removable_drives).await {
+                Ok(drives) => IpcResponse::RemovableDrives { drives },
+                Err(err) => IpcResponse::Error {
+                    message: format!("list removable drives task failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            IpcResponse::RemovableDrives { drives: Vec::new() }
+        }
+    }
+
+    async fn execute_rescue_usb_drive(self: &Arc<Self>, drive_root: PathBuf) -> IpcResponse {
+        #[cfg(windows)]
+        {
+            let vault = Arc::clone(&self.quarantine);
+            let pal = Arc::clone(&self.pal);
+            let started = Instant::now();
+            let res = tokio::task::spawn_blocking(move || {
+                let raw = s8guard_pal_win::rescue_removable_usb_drive(&drive_root)?;
+                let mut quarantined_lures: u32 = 0;
+                for lure_path in &raw.suspicious_lure_paths {
+                    match vault.quarantine_file(
+                        pal.as_ref(),
+                        lure_path,
+                        "USB.ShortcutWorm.Lure",
+                        ThreatSeverity::High,
+                    ) {
+                        Ok(_) => {
+                            quarantined_lures = quarantined_lures.saturating_add(1);
+                        }
+                        Err(err) => {
+                            warn!(
+                                path = %lure_path.display(),
+                                error = %err,
+                                "failed to quarantine suspicious USB lure file"
+                            );
+                        }
+                    }
+                }
+                Ok::<_, S8Error>(UsbRescueSummary {
+                    drive_root: raw.drive_root,
+                    unhidden_folders: raw.unhidden_folders,
+                    unhidden_files: raw.unhidden_files,
+                    quarantined_lures,
+                    skipped_system: raw.skipped_system,
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    rescued_names: raw.rescued_names,
+                })
+            })
+            .await;
+
+            match res {
+                Ok(Ok(summary)) => {
+                    info!(
+                        drive = %summary.drive_root.display(),
+                        unhidden_folders = summary.unhidden_folders,
+                        unhidden_files = summary.unhidden_files,
+                        quarantined_lures = summary.quarantined_lures,
+                        "USB hidden-folder rescue completed"
+                    );
+                    IpcResponse::UsbRescued(summary)
+                }
+                Ok(Err(err)) => IpcResponse::Error {
+                    message: err.to_string(),
+                },
+                Err(err) => IpcResponse::Error {
+                    message: format!("USB rescue task failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = drive_root;
+            IpcResponse::Error {
+                message: "USB rescue is only supported on Windows".to_string(),
+            }
+        }
+    }
+
+    async fn execute_apply_posture_fix(self: &Arc<Self>, check_id: String) -> IpcResponse {
+        #[cfg(windows)]
+        {
+            let id_bg = check_id.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                s8guard_pal_win::apply_posture_remediation(&id_bg)
+            })
+            .await;
+
+            match res {
+                Ok(Ok((message_zh, message_en))) => {
+                    info!(check_id = %check_id, "AUDIT: Windows security posture remediation applied");
+                    IpcResponse::PostureFixed {
+                        check_id,
+                        message_zh,
+                        message_en,
+                    }
+                }
+                Ok(Err(err)) => IpcResponse::Error {
+                    message: err.to_string(),
+                },
+                Err(err) => IpcResponse::Error {
+                    message: format!("posture remediation task failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = check_id;
+            IpcResponse::Error {
+                message: "posture remediation is only supported on Windows".to_string(),
+            }
+        }
+    }
+
+    async fn execute_inspect_clipboard(self: &Arc<Self>) -> IpcResponse {
+        #[cfg(windows)]
+        {
+            match tokio::task::spawn_blocking(s8guard_pal_win::inspect_clipboard_for_threats).await
+            {
+                Ok(Some(threat)) => IpcResponse::ClipboardInspection(ClipboardInspectionResult {
+                    threat_detected: true,
+                    threat_type: Some(threat.threat_type),
+                    risk_level: threat.risk_level,
+                    reason_zh: Some(threat.reason_zh),
+                    reason_en: Some(threat.reason_en),
+                    snippet_preview: Some(threat.snippet_preview),
+                }),
+                Ok(None) => IpcResponse::ClipboardInspection(ClipboardInspectionResult {
+                    threat_detected: false,
+                    threat_type: None,
+                    risk_level: "safe".to_string(),
+                    reason_zh: None,
+                    reason_en: None,
+                    snippet_preview: None,
+                }),
+                Err(err) => IpcResponse::Error {
+                    message: format!("clipboard inspection task failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            IpcResponse::ClipboardInspection(ClipboardInspectionResult {
+                threat_detected: false,
+                threat_type: None,
+                risk_level: "safe".to_string(),
+                reason_zh: None,
+                reason_en: None,
+                snippet_preview: None,
+            })
+        }
+    }
+
+    async fn execute_clear_clipboard(self: &Arc<Self>) -> IpcResponse {
+        #[cfg(windows)]
+        {
+            match tokio::task::spawn_blocking(s8guard_pal_win::clear_windows_clipboard).await {
+                Ok(Ok(())) => {
+                    let seq = s8guard_pal_win::clipboard_sequence_number();
+                    self.last_clipboard_seq.store(seq, Ordering::Release);
+                    IpcResponse::Ack
+                }
+                Ok(Err(err)) => IpcResponse::Error {
+                    message: err.to_string(),
+                },
+                Err(err) => IpcResponse::Error {
+                    message: format!("clear clipboard task failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            IpcResponse::Ack
+        }
+    }
+
+    async fn execute_inspect_file_authenticity(self: &Arc<Self>, path: PathBuf) -> IpcResponse {
+        let pal = Arc::clone(&self.pal);
+        let engine = Arc::clone(&self.scan_engine);
+        let started = Instant::now();
+
+        let res =
+            tokio::task::spawn_blocking(move || -> Result<FileAuthenticityReport, S8Error> {
+                let mut file = pal.open_safe_readonly(&path)?;
+                let (digest, size_bytes) = hash_reader_counted(&mut file)?;
+                drop(file);
+
+                let (signer_status, signer_subject) = match pal.verify_code_signature(&path) {
+                    Ok(SignatureTrust::TrustedOsVendor { subject }) => {
+                        ("trusted_os".to_string(), Some(subject))
+                    }
+                    Ok(SignatureTrust::TrustedThirdParty { subject }) => {
+                        ("trusted_third_party".to_string(), Some(subject))
+                    }
+                    Ok(SignatureTrust::Unsigned) => ("unsigned".to_string(), None),
+                    Ok(SignatureTrust::InvalidOrRevoked { reason }) => {
+                        ("invalid".to_string(), Some(reason))
+                    }
+                    Err(_) => ("unsigned".to_string(), None),
+                };
+
+                let scan_report = engine.scan_file(&path);
+                let file_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+
+                Ok(FileAuthenticityReport {
+                    path,
+                    file_name,
+                    size_bytes,
+                    sha256: digest.to_hex(),
+                    signer_status,
+                    signer_subject,
+                    scan_verdict: scan_report.verdict,
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                })
+            })
+            .await;
+
+        match res {
+            Ok(Ok(report)) => IpcResponse::FileAuthenticity(report),
+            Ok(Err(err)) => IpcResponse::Error {
+                message: err.to_string(),
+            },
+            Err(err) => IpcResponse::Error {
+                message: format!("file authenticity inspection task failed: {err}"),
+            },
+        }
+    }
+
+    async fn execute_safe_cleanup(self: &Arc<Self>, execute: bool) -> IpcResponse {
+        let started = Instant::now();
+        #[cfg(windows)]
+        {
+            let res = tokio::task::spawn_blocking(move || {
+                let raw = if execute {
+                    s8guard_pal_win::execute_safe_cleanup()
+                } else {
+                    s8guard_pal_win::scan_safe_cleanup_targets()
+                };
+                let categories = raw
+                    .categories
+                    .into_iter()
+                    .map(|c| SafeCleanupCategory {
+                        id: c.id,
+                        label_zh: c.label_zh,
+                        label_en: c.label_en,
+                        file_count: c.file_count,
+                        total_bytes: c.total_bytes,
+                        skipped_locked: c.skipped_locked,
+                    })
+                    .collect();
+                SafeCleanupSummary {
+                    executed: raw.executed,
+                    total_files: raw.total_files,
+                    total_bytes: raw.total_bytes,
+                    skipped_locked: raw.skipped_locked,
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    categories,
+                }
+            })
+            .await;
+
+            match res {
+                Ok(summary) => {
+                    if summary.executed {
+                        info!(
+                            total_files = summary.total_files,
+                            reclaimed_bytes = summary.total_bytes,
+                            skipped_locked = summary.skipped_locked,
+                            "safe temp & browser cache cleanup completed"
+                        );
+                    }
+                    IpcResponse::SafeCleanup(summary)
+                }
+                Err(err) => IpcResponse::Error {
+                    message: format!("safe cleanup task failed: {err}"),
+                },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            IpcResponse::SafeCleanup(SafeCleanupSummary {
+                executed: execute,
+                total_files: 0,
+                total_bytes: 0,
+                skipped_locked: 0,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                categories: Vec::new(),
+            })
         }
     }
 
@@ -2359,6 +2786,13 @@ fn log_sensitive_config_audit(old: &AppConfig, new: &AppConfig, peer: PeerIdenti
         warn!(
             client_pid = ?peer.pid,
             "AUDIT: canary_shield_enabled was DISABLED via IPC"
+        );
+    }
+    if old.clipboard_guard_enabled != new.clipboard_guard_enabled {
+        info!(
+            client_pid = ?peer.pid,
+            clipboard_guard_enabled = new.clipboard_guard_enabled,
+            "AUDIT: clipboard_guard_enabled changed via IPC"
         );
     }
     if old.offline_mode != new.offline_mode {
@@ -2628,6 +3062,16 @@ pub(crate) fn is_scheduled_scan_due(
             }
         }
     }
+}
+
+#[cfg(windows)]
+fn initial_clipboard_seq() -> u32 {
+    s8guard_pal_win::clipboard_sequence_number()
+}
+
+#[cfg(not(windows))]
+fn initial_clipboard_seq() -> u32 {
+    0
 }
 
 #[cfg(windows)]

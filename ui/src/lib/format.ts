@@ -216,6 +216,16 @@ export function localizeShieldAlert(
     }
   }
 
+  if (shieldType === "clipboard_clickfix") {
+    return {
+      text:
+        lang === "zh-TW"
+          ? `剪貼簿防護警報：偵測到疑似假驗證碼釣魚指令（${cleanPath}）→ ${actionTaken}。切勿貼到「執行 (Win+R)」視窗！`
+          : `Clipboard Guard Alert: suspicious ClickFix shell command (${cleanPath}) detected — do NOT paste into Win+R!`,
+      tone: "danger",
+    };
+  }
+
   const shieldLabel =
     lang === "zh-TW"
       ? shieldType === "HotFolderShield"

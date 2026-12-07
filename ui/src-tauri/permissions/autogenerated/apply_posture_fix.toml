@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apply-posture-fix"
+description = "Enables the apply_posture_fix command without any pre-configured scope."
+commands.allow = ["apply_posture_fix"]
+
+[[permission]]
+identifier = "deny-apply-posture-fix"
+description = "Denies the apply_posture_fix command without any pre-configured scope."
+commands.deny = ["apply_posture_fix"]

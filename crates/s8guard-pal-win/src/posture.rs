@@ -16,11 +16,12 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 
-use s8guard_types::SecurityPostureCheck;
-use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+use s8guard_types::{S8Error, SecurityPostureCheck};
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD,
-    REG_EXPAND_SZ, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_EXPAND_SZ,
+    REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 
 struct RegKeyGuard(HKEY);
@@ -40,19 +41,11 @@ fn encode_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn read_hklm_dword(subkey: &str, value_name: &str) -> Option<u32> {
+fn read_reg_dword(root: HKEY, subkey: &str, value_name: &str) -> Option<u32> {
     let wide_sub = encode_wide_null(subkey);
     let mut hkey: HKEY = std::ptr::null_mut();
-    // SAFETY: read-only open of HKLM subkey wrapped in RAII `RegKeyGuard`.
-    let status = unsafe {
-        RegOpenKeyExW(
-            HKEY_LOCAL_MACHINE,
-            wide_sub.as_ptr(),
-            0,
-            KEY_READ,
-            &mut hkey,
-        )
-    };
+    // SAFETY: read-only open of registry subkey wrapped in RAII `RegKeyGuard`.
+    let status = unsafe { RegOpenKeyExW(root, wide_sub.as_ptr(), 0, KEY_READ, &mut hkey) };
     if status != ERROR_SUCCESS || hkey.is_null() {
         return None;
     }
@@ -78,6 +71,120 @@ fn read_hklm_dword(subkey: &str, value_name: &str) -> Option<u32> {
     } else {
         None
     }
+}
+
+fn read_hklm_dword(subkey: &str, value_name: &str) -> Option<u32> {
+    read_reg_dword(HKEY_LOCAL_MACHINE, subkey, value_name)
+}
+
+fn write_reg_dword(root: HKEY, subkey: &str, value_name: &str, value: u32) -> Result<(), S8Error> {
+    let wide_sub = encode_wide_null(subkey);
+    let mut hkey: HKEY = std::ptr::null_mut();
+    // SAFETY: Creating/opening target allowlisted registry key with `KEY_SET_VALUE`, wrapped in RAII `RegKeyGuard`.
+    let status = unsafe {
+        RegCreateKeyExW(
+            root,
+            wide_sub.as_ptr(),
+            0,
+            std::ptr::null_mut(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            std::ptr::null(),
+            &mut hkey,
+            std::ptr::null_mut(),
+        )
+    };
+    if status == ERROR_ACCESS_DENIED {
+        return Err(S8Error::Platform(
+            "此修復項目需要系統管理員權限（請以系統管理員身分執行或透過 Windows 安全性手動開啟）"
+                .to_string(),
+        ));
+    }
+    if status != ERROR_SUCCESS || hkey.is_null() {
+        return Err(S8Error::Platform(format!(
+            "無法開啟登錄檔設定（Win32 錯誤碼 {status}）"
+        )));
+    }
+    let guard = RegKeyGuard(hkey);
+    let wide_val = encode_wide_null(value_name);
+    let bytes = value.to_le_bytes();
+    // SAFETY: `guard.0` is a valid writable HKEY and `bytes` is a 4-byte REG_DWORD payload.
+    let set_status = unsafe {
+        RegSetValueExW(
+            guard.0,
+            wide_val.as_ptr(),
+            0,
+            REG_DWORD,
+            bytes.as_ptr(),
+            u32::try_from(bytes.len()).unwrap_or(4),
+        )
+    };
+    if set_status == ERROR_ACCESS_DENIED {
+        return Err(S8Error::Platform(
+            "此修復項目需要系統管理員權限（請以系統管理員身分執行）".to_string(),
+        ));
+    }
+    if set_status != ERROR_SUCCESS {
+        return Err(S8Error::Platform(format!(
+            "寫入登錄檔設定失敗（Win32 錯誤碼 {set_status}）"
+        )));
+    }
+    Ok(())
+}
+
+fn write_reg_sz(root: HKEY, subkey: &str, value_name: &str, value: &str) -> Result<(), S8Error> {
+    let wide_sub = encode_wide_null(subkey);
+    let mut hkey: HKEY = std::ptr::null_mut();
+    // SAFETY: Creating/opening allowlisted registry key with `KEY_SET_VALUE`, wrapped in RAII `RegKeyGuard`.
+    let status = unsafe {
+        RegCreateKeyExW(
+            root,
+            wide_sub.as_ptr(),
+            0,
+            std::ptr::null_mut(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            std::ptr::null(),
+            &mut hkey,
+            std::ptr::null_mut(),
+        )
+    };
+    if status == ERROR_ACCESS_DENIED {
+        return Err(S8Error::Platform(
+            "此修復項目需要系統管理員權限（請以系統管理員身分執行）".to_string(),
+        ));
+    }
+    if status != ERROR_SUCCESS || hkey.is_null() {
+        return Err(S8Error::Platform(format!(
+            "無法開啟登錄檔設定（Win32 錯誤碼 {status}）"
+        )));
+    }
+    let guard = RegKeyGuard(hkey);
+    let wide_val = encode_wide_null(value_name);
+    let wide_data = encode_wide_null(value);
+    let byte_len = u32::try_from(wide_data.len() * 2).unwrap_or(0);
+    // SAFETY: `wide_data` is NUL-terminated UTF-16 with exact byte length `byte_len`.
+    let set_status = unsafe {
+        RegSetValueExW(
+            guard.0,
+            wide_val.as_ptr(),
+            0,
+            REG_SZ,
+            wide_data.as_ptr().cast(),
+            byte_len,
+        )
+    };
+    if set_status == ERROR_ACCESS_DENIED {
+        return Err(S8Error::Platform(
+            "此修復項目需要系統管理員權限（請以系統管理員身分執行）".to_string(),
+        ));
+    }
+    if set_status != ERROR_SUCCESS {
+        return Err(S8Error::Platform(format!(
+            "寫入登錄檔設定失敗（Win32 錯誤碼 {set_status}）"
+        )));
+    }
+    Ok(())
 }
 
 fn read_hklm_string(subkey: &str, value_name: &str) -> Option<String> {
@@ -132,7 +239,7 @@ fn read_hklm_string(subkey: &str, value_name: &str) -> Option<String> {
     )
 }
 
-/// Evaluates 6 Windows OS hardening controls (max 90 points; daemon adds 10 pts for Studio0808 Guard shields).
+/// Evaluates 7 Windows OS hardening controls (max 90 points; daemon adds 10 pts for Studio0808 Guard shields).
 #[must_use]
 pub fn evaluate_windows_posture_checks() -> Vec<SecurityPostureCheck> {
     vec![
@@ -142,7 +249,81 @@ pub fn evaluate_windows_posture_checks() -> Vec<SecurityPostureCheck> {
         check_rdp(),
         check_smbv1(),
         check_smartscreen(),
+        check_explorer_extensions(),
     ]
+}
+
+/// Applies a strictly allowlisted one-click hardening remediation (`v1.10.0`).
+pub fn apply_posture_remediation(check_id: &str) -> Result<(String, String), S8Error> {
+    match check_id {
+        "explorer_extensions" => {
+            write_reg_dword(
+                HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                "HideFileExt",
+                0,
+            )?;
+            Ok((
+                "已開啟檔案總管「顯示副檔名」，以後可一眼辨識像「照片.jpg.exe」的偽裝執行檔（重開檔案總管視窗即生效）".to_string(),
+                "Enabled 'Show file extensions' in Windows Explorer to expose disguised executables like photo.jpg.exe".to_string(),
+            ))
+        }
+        "smbv1" => {
+            write_reg_dword(
+                HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
+                "SMB1",
+                0,
+            )?;
+            Ok((
+                "已停用老舊 SMBv1 伺服器協定，建議重新啟動電腦使設定完全生效".to_string(),
+                "Disabled legacy SMBv1 server protocol; reboot recommended to finalize".to_string(),
+            ))
+        }
+        "firewall" => {
+            write_reg_dword(
+                HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile",
+                "EnableFirewall",
+                1,
+            )?;
+            write_reg_dword(
+                HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile",
+                "EnableFirewall",
+                1,
+            )?;
+            Ok((
+                "已重新啟用 Windows 防火牆（私人與公用網路設定檔）".to_string(),
+                "Re-enabled Windows Firewall on Private and Public profiles".to_string(),
+            ))
+        }
+        "smartscreen" => {
+            write_reg_sz(
+                HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer",
+                "SmartScreenEnabled",
+                "RequireAdmin",
+            )?;
+            Ok((
+                "已重新開啟 Windows SmartScreen 應用程式信譽檢查".to_string(),
+                "Re-enabled Windows SmartScreen application reputation filter".to_string(),
+            ))
+        }
+        _ => Err(S8Error::InvalidConfig(format!(
+            "此安全項目（{check_id}）不支援一鍵自動修改，請依建議手動調整"
+        ))),
+    }
+}
+
+fn check_explorer_extensions() -> SecurityPostureCheck {
+    let hide_ext = read_reg_dword(
+        HKEY_CURRENT_USER,
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+        "HideFileExt",
+    )
+    .unwrap_or(1);
+    score_explorer_extensions(hide_ext == 0)
 }
 
 fn check_uac() -> SecurityPostureCheck {
@@ -226,6 +407,7 @@ pub(crate) fn score_uac(enable_lua: u32, consent_prompt: u32) -> SecurityPosture
             detail_en: "User Account Control (UAC) is enabled with elevation prompts".to_string(),
             remediation_zh: None,
             remediation_en: None,
+            fixable: false,
         }
     } else if enable_lua == 1 {
         SecurityPostureCheck {
@@ -242,6 +424,7 @@ pub(crate) fn score_uac(enable_lua: u32, consent_prompt: u32) -> SecurityPosture
                 "Raise UAC notification level in Control Panel -> User Account Control Settings"
                     .to_string(),
             ),
+            fixable: false,
         }
     } else {
         SecurityPostureCheck {
@@ -258,6 +441,7 @@ pub(crate) fn score_uac(enable_lua: u32, consent_prompt: u32) -> SecurityPosture
                 "Re-enable UAC immediately and reboot to prevent silent privilege abuse"
                     .to_string(),
             ),
+            fixable: false,
         }
     }
 }
@@ -267,19 +451,20 @@ pub(crate) fn score_firewall(standard_on: bool, public_on: bool) -> SecurityPost
         SecurityPostureCheck {
             id: "firewall".to_string(),
             status: "pass".to_string(),
-            score: 20,
-            max_score: 20,
+            score: 15,
+            max_score: 15,
             detail_zh: "Windows 防火牆（私人與公用網路設定檔）均已開啟".to_string(),
             detail_en: "Windows Firewall is active on both Private and Public profiles".to_string(),
             remediation_zh: None,
             remediation_en: None,
+            fixable: false,
         }
     } else if standard_on || public_on {
         SecurityPostureCheck {
             id: "firewall".to_string(),
             status: "warn".to_string(),
-            score: 10,
-            max_score: 20,
+            score: 8,
+            max_score: 15,
             detail_zh: "部分網路設定檔的 Windows 防火牆處於關閉狀態".to_string(),
             detail_en: "Windows Firewall is disabled on one network profile".to_string(),
             remediation_zh: Some(
@@ -289,13 +474,14 @@ pub(crate) fn score_firewall(standard_on: bool, public_on: bool) -> SecurityPost
                 "Enable all firewall profiles in Windows Security -> Firewall & network protection"
                     .to_string(),
             ),
+            fixable: true,
         }
     } else {
         SecurityPostureCheck {
             id: "firewall".to_string(),
             status: "fail".to_string(),
             score: 0,
-            max_score: 20,
+            max_score: 15,
             detail_zh: "Windows 防火牆已全面停用，本機連接埠直接暴露於網路".to_string(),
             detail_en: "Windows Firewall is disabled across Private and Public profiles"
                 .to_string(),
@@ -304,6 +490,7 @@ pub(crate) fn score_firewall(standard_on: bool, public_on: bool) -> SecurityPost
                 "Turn on Windows Firewall immediately to block unauthorized inbound probes"
                     .to_string(),
             ),
+            fixable: true,
         }
     }
 }
@@ -321,6 +508,7 @@ pub(crate) fn score_defender(enabled: bool) -> SecurityPostureCheck {
                 .to_string(),
             remediation_zh: None,
             remediation_en: None,
+            fixable: false,
         }
     } else {
         SecurityPostureCheck {
@@ -332,6 +520,7 @@ pub(crate) fn score_defender(enabled: bool) -> SecurityPostureCheck {
             detail_en: "Windows Defender real-time monitoring appears disabled via registry/policy".to_string(),
             remediation_zh: Some("若未安裝其他核心防毒，建議於 Windows 安全性重新開啟即時保護".to_string()),
             remediation_en: Some("Re-enable Windows Defender Real-time protection unless another AV intentionally manages it".to_string()),
+            fixable: false,
         }
     }
 }
@@ -348,6 +537,7 @@ pub(crate) fn score_rdp(rdp_denied: bool, nla_enabled: bool) -> SecurityPostureC
                 .to_string(),
             remediation_zh: None,
             remediation_en: None,
+            fixable: false,
         }
     } else if nla_enabled {
         SecurityPostureCheck {
@@ -364,6 +554,7 @@ pub(crate) fn score_rdp(rdp_denied: bool, nla_enabled: bool) -> SecurityPostureC
                 "Disable RDP if unused, or restrict port 3389 behind VPN/firewall rules"
                     .to_string(),
             ),
+            fixable: false,
         }
     } else {
         SecurityPostureCheck {
@@ -381,6 +572,7 @@ pub(crate) fn score_rdp(rdp_denied: bool, nla_enabled: bool) -> SecurityPostureC
             remediation_en: Some(
                 "Disable RDP or enforce Network Level Authentication (NLA) immediately".to_string(),
             ),
+            fixable: false,
         }
     }
 }
@@ -397,6 +589,7 @@ pub(crate) fn score_smbv1(disabled: bool) -> SecurityPostureCheck {
                 .to_string(),
             remediation_zh: None,
             remediation_en: None,
+            fixable: false,
         }
     } else {
         SecurityPostureCheck {
@@ -407,13 +600,13 @@ pub(crate) fn score_smbv1(disabled: bool) -> SecurityPostureCheck {
             detail_zh: "偵測到老舊 SMBv1 協定處於啟用狀態（高風險勒索蠕蟲漏洞面）".to_string(),
             detail_en: "Legacy SMBv1 protocol is enabled (High ransomware worm risk)".to_string(),
             remediation_zh: Some(
-                "請於「開啟或關閉 Windows 功能」取消勾選 SMB 1.0/CIFS 檔案共用支援並重開機"
-                    .to_string(),
+                "請點選右側「一鍵修復」或於「開啟或關閉 Windows 功能」停用 SMB 1.0/CIFS".to_string(),
             ),
             remediation_en: Some(
-                "Disable 'SMB 1.0/CIFS File Sharing Support' in Windows Features and reboot"
+                "Click 'One-Click Fix' or disable 'SMB 1.0/CIFS File Sharing Support' in Windows Features"
                     .to_string(),
             ),
+            fixable: true,
         }
     }
 }
@@ -429,6 +622,7 @@ pub(crate) fn score_smartscreen(enabled: bool) -> SecurityPostureCheck {
             detail_en: "Windows SmartScreen app reputation filter is enabled".to_string(),
             remediation_zh: None,
             remediation_en: None,
+            fixable: false,
         }
     } else {
         SecurityPostureCheck {
@@ -439,11 +633,44 @@ pub(crate) fn score_smartscreen(enabled: bool) -> SecurityPostureCheck {
             detail_zh: "Windows SmartScreen 檔案信譽檢查目前處於關閉狀態".to_string(),
             detail_en: "Windows SmartScreen filter is turned off".to_string(),
             remediation_zh: Some(
-                "建議於「Windows 安全性 → 應用程式與瀏覽器控制」重新開啟 SmartScreen".to_string(),
+                "建議點選「一鍵修復」或於「Windows 安全性 → 應用程式與瀏覽器控制」重新開啟 SmartScreen".to_string(),
             ),
             remediation_en: Some(
-                "Enable SmartScreen under Windows Security -> App & browser control".to_string(),
+                "Click 'One-Click Fix' or enable SmartScreen under Windows Security -> App & browser control".to_string(),
             ),
+            fixable: true,
+        }
+    }
+}
+
+pub(crate) fn score_explorer_extensions(visible: bool) -> SecurityPostureCheck {
+    if visible {
+        SecurityPostureCheck {
+            id: "explorer_extensions".to_string(),
+            status: "pass".to_string(),
+            score: 5,
+            max_score: 5,
+            detail_zh: "檔案總管已開啟「顯示副檔名」，可防止偽裝假檔案（如 照片.jpg.exe）受騙".to_string(),
+            detail_en: "Windows Explorer displays file extensions, protecting against double-extension lures".to_string(),
+            remediation_zh: None,
+            remediation_en: None,
+            fixable: false,
+        }
+    } else {
+        SecurityPostureCheck {
+            id: "explorer_extensions".to_string(),
+            status: "warn".to_string(),
+            score: 0,
+            max_score: 5,
+            detail_zh: "檔案總管目前隱藏已知副檔名，容易誤點偽裝成文件或圖片的執行檔".to_string(),
+            detail_en: "Windows Explorer hides known file extensions, making double-extension malware harder to spot".to_string(),
+            remediation_zh: Some(
+                "建議點選右側「一鍵修復」立即顯示副檔名（免系統管理員權限）".to_string(),
+            ),
+            remediation_en: Some(
+                "Click 'One-Click Fix' to show file extensions immediately (no admin privileges needed)".to_string(),
+            ),
+            fixable: true,
         }
     }
 }
@@ -472,6 +699,7 @@ mod tests {
             score_rdp(true, true),
             score_smbv1(true),
             score_smartscreen(true),
+            score_explorer_extensions(true),
         ];
         let total: u8 = checks.iter().map(|c| c.score).sum();
         let max_total: u8 = checks.iter().map(|c| c.max_score).sum();

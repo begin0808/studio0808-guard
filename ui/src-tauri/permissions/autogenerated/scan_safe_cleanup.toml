@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scan-safe-cleanup"
+description = "Enables the scan_safe_cleanup command without any pre-configured scope."
+commands.allow = ["scan_safe_cleanup"]
+
+[[permission]]
+identifier = "deny-scan-safe-cleanup"
+description = "Denies the scan_safe_cleanup command without any pre-configured scope."
+commands.deny = ["scan_safe_cleanup"]

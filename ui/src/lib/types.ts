@@ -107,6 +107,7 @@ export interface AppConfig {
   realtime_hot_folders_enabled: boolean;
   canary_shield_enabled: boolean;
   usb_shield_enabled?: boolean;
+  clipboard_guard_enabled?: boolean;
   excluded_paths?: string[];
   custom_canary_paths?: string[];
   scheduled_scan_enabled?: boolean;
@@ -265,6 +266,61 @@ export interface SecurityPostureCheck {
   detail_en: string;
   remediation_zh: string | null;
   remediation_en: string | null;
+  fixable?: boolean;
+}
+
+export interface PostureFixOutcome {
+  checkId: string;
+  messageZh: string;
+  messageEn: string;
+}
+
+export interface UsbRescueSummary {
+  drive_root: string;
+  unhidden_folders: number;
+  unhidden_files: number;
+  quarantined_lures: number;
+  skipped_system: number;
+  duration_ms: number;
+  rescued_names: string[];
+}
+
+export interface ClipboardInspectionResult {
+  threat_detected: boolean;
+  threat_type: string | null;
+  risk_level: "malicious" | "suspicious" | "safe" | string;
+  reason_zh: string | null;
+  reason_en: string | null;
+  snippet_preview: string | null;
+}
+
+export interface FileAuthenticityReport {
+  path: string;
+  file_name: string;
+  size_bytes: number;
+  sha256: string;
+  signer_status: "trusted_os" | "trusted_third_party" | "unsigned" | "invalid" | string;
+  signer_subject: string | null;
+  scan_verdict: ScanVerdict;
+  duration_ms: number;
+}
+
+export interface SafeCleanupCategory {
+  id: string;
+  label_zh: string;
+  label_en: string;
+  file_count: number;
+  total_bytes: number;
+  skipped_locked: number;
+}
+
+export interface SafeCleanupSummary {
+  executed: boolean;
+  total_files: number;
+  total_bytes: number;
+  skipped_locked: number;
+  duration_ms: number;
+  categories: SafeCleanupCategory[];
 }
 
 export interface SecurityPostureReport {
