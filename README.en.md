@@ -67,6 +67,7 @@
 | Resource | Description |
 | :--- | :--- |
 | [📘 User Manual](docs/USER_MANUAL.md) | Installation, dual-UI walkthrough, ransomware canary notes, and offline USB updates |
+| [💬 Community Discussions](https://github.com/begin0808/studio0808-guard/discussions) | Questions, user feedback, and feature ideas |
 | [🚨 False Positive Report](https://github.com/begin0808/studio0808-guard/issues) | Report a false detection with its SHA-256 and software info (**never upload the file or personal data**); confirmed items are patched via Kill-Switch allowlist within 6 hours |
 | [🛠️ Deployment Guide](docs/DEPLOYMENT_GUIDE.md) | Ed25519 key rotation, GitHub Pages signature hosting, and release automation |
 | [🧱 Architecture](ARCHITECTURE.md) | Layered workspace design, 4-stage scan funnel specs, and Named Pipe IPC contracts |

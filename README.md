@@ -67,7 +67,8 @@
 | 文件／入口 | 適用對象與說明 |
 | :--- | :--- |
 | [📘 使用者操作手冊](docs/USER_MANUAL.md) | 完整安裝教學、雙風格介面操作、勒索誘餌說明與離線 USB 更新 |
-| [🚨 誤報申訴（False Positive）](https://github.com/begin0808/studio0808-guard/issues) | 若檔案被誤判，請提供檔案 SHA-256 與軟體資訊（**請勿上傳檔案或個資**），確認後於 6 小時內透過 Kill-Switch 白名單修正 |
+| [💬 社群討論區（GitHub Discussions）](https://github.com/begin0808/studio0808-guard/discussions) | 使用心得交流、功能許願與一般問題發問 |
+| [🚨 誤報回報（False Positive）](https://github.com/begin0808/studio0808-guard/issues) | 若檔案被誤判，請提供檔案 SHA-256 與軟體資訊（**請勿上傳檔案或個資**），確認後於 6 小時內透過白名單更新修正 |
 | [🛠️ 維護者部署手冊](docs/DEPLOYMENT_GUIDE.md) | Ed25519 金鑰管理、GitHub Pages 病毒碼站與自動化發版指南 |
 | [🧱 系統架構文件](ARCHITECTURE.md) | 分層設計、四階段漏斗規格與 Named Pipe IPC 介面契約 |
 | [🤝 開發與貢獻指南](CONTRIBUTING.md) | 從原始碼建置、NSIS 打包、專案目錄結構、YARA 規則規範與安全漏洞私下通報 |

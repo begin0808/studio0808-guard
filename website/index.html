@@ -755,6 +755,64 @@
       .shot-gallery { grid-template-columns: 1fr; }
     }
 
+    /* FAQ Cards */
+    .faq-list {
+      display: grid;
+      gap: 12px;
+      max-width: 860px;
+      margin: 0 auto;
+    }
+    .faq-item {
+      background: var(--surface);
+      border: 1px solid var(--border-stone);
+      border-radius: 18px;
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+    }
+    .faq-item[open] { border-color: var(--border-moss); box-shadow: var(--shadow-card); }
+    .faq-item summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 15px 20px;
+      font-weight: 800;
+      font-size: 0.96rem;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .faq-item summary::-webkit-details-marker { display: none; }
+    .faq-item summary::after {
+      content: "+";
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--forest-deep);
+      flex-shrink: 0;
+    }
+    .faq-item[open] summary::after { content: "-"; }
+    .faq-ans {
+      padding: 0 20px 16px;
+      font-size: 0.9rem;
+      color: var(--ink-body);
+      line-height: 1.72;
+    }
+    .faq-ans p { margin: 0 0 8px; }
+    .faq-ans p:last-child { margin-bottom: 0; }
+    .faq-code {
+      display: block;
+      margin-top: 8px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--surface-stone);
+      border: 1px solid var(--border-stone);
+      font-family: "Cascadia Code", Consolas, ui-monospace, monospace;
+      font-size: 0.8rem;
+      color: var(--forest-deep);
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
     /* Responsive Breakpoints */
     @media (max-width: 900px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -813,6 +871,7 @@
         <nav class="nav-links" aria-label="主導覽列">
           <a href="#preview" data-i18n="navPreview">介面預覽</a>
           <a href="#features" data-i18n="navFeatures">核心防線</a>
+          <a href="#faq" data-i18n="navFaq">常見問題</a>
           <a href="./changelog.html" data-i18n="navChangelog">版本說明</a>
           <a href="#signatures" data-i18n="navSigs">病毒碼更新站</a>
           <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md" data-i18n="navManual">使用手冊</a>
@@ -833,6 +892,7 @@
         <div class="mobile-drawer-inner">
           <a href="#preview" data-i18n="navPreview">介面預覽</a>
           <a href="#features" data-i18n="navFeatures">核心防線</a>
+          <a href="#faq" data-i18n="navFaq">常見問題</a>
           <a href="./changelog.html" data-i18n="navChangelog">版本說明</a>
           <a href="#signatures" data-i18n="navSigs">病毒碼更新站</a>
           <a href="https://github.com/begin0808/studio0808-guard/blob/main/docs/USER_MANUAL.md" data-i18n="navManual">使用手冊</a>
@@ -1186,6 +1246,53 @@
       </div>
     </section>
 
+    <section id="faq" class="section container">
+      <div class="section-head">
+        <h2 data-i18n="faqTitle">常見問題與安全說明</h2>
+        <p data-i18n="faqSub">把安裝提醒、檔案驗證方式與隱私保護一次說清楚，讓你裝得安心、用得放心。</p>
+      </div>
+
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary data-i18n="faq1q">安裝時為什麼會跳出 Windows 藍色警告視窗，或被其他防毒軟體提醒「可疑檔案」？</summary>
+          <div class="faq-ans">
+            <p data-i18n="faq1a1">這不是中毒。Studio0808 Guard 是永久免費的開源軟體，目前尚未購買昂貴的商業程式碼簽章憑證。Windows SmartScreen 與部分防毒軟體（如 PC-cillin）只要遇到剛發佈、尚未簽章的新安裝檔，都會先跳出提醒。</p>
+            <p data-i18n="faq1a2">所有正式版安裝檔皆由 GitHub 公開自動化環境直接編譯發佈，不經個人電腦打包、絕無廣告軟體。核對下方 SHA-256 檢查碼相符後，點選「其他資訊 → 仍要執行」即可安心安裝。</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary data-i18n="faq2q">要怎麼確認下載到的安裝檔沒有被竄改或掉包？</summary>
+          <div class="faq-ans">
+            <p data-i18n="faq2a1">每次發版都會同步提供官方 SHA256SUMS.txt 檢查碼清單。下載完成後，在 PowerShell 執行下方指令，比對結果與發佈頁的 SHA-256 完全一致即可確認是原版檔案：</p>
+            <code class="faq-code">(Get-FileHash '.\Studio0808.Guard_1.9.1_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()</code>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary data-i18n="faq3q">需要把 Windows 內建的 Defender 關掉嗎？會不會造成當機或藍畫面？</summary>
+          <div class="faq-ans">
+            <p data-i18n="faq3a1">完全不需要關閉 Windows Defender！本軟體不裝系統核心驅動程式，不會動到作業系統底層，因此沒有驅動衝突或藍畫面（BSOD）風險，非常適合作為 Windows Defender 之外的第二道獨立防線。</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary data-i18n="faq4q">真的不會偷傳我的檔案或個人資料嗎？</summary>
+          <div class="faq-ans">
+            <p data-i18n="faq4a1">全部程式碼以 MPL-2.0 授權公開在 GitHub，人人都能檢視，並已通過 Linux 基金會 OpenSSF 資安認證、GitHub CodeQL 靜態安全掃描與零漏洞套件檢查。</p>
+            <p data-i18n="faq4a2">軟體不含任何追蹤或使用統計程式，也不會上傳檔案內容、檔名或本機路徑；在「隱私安全」開啟純離線模式，更會徹底切斷所有對外連線。</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary data-i18n="faq5q">如果正常檔案被誤判怎麼辦？</summary>
+          <div class="faq-ans">
+            <p data-i18n="faq5a1">被隔離的檔案都會加密保存於「隔離保險箱」，不會直接永久刪除。你可以隨時一鍵點選「還原並加入排除清單」，或到 GitHub 誤報回報區貼上檔案的 SHA-256（請勿上傳個人檔案），我們確認後會盡速透過白名單更新修正。</p>
+          </div>
+        </details>
+      </div>
+    </section>
+
     <section id="signatures" class="section container" style="padding-bottom:32px;">
       <div class="feed-panel">
         <div class="feed-top">
@@ -1267,7 +1374,8 @@
         <a href="./changelog.html" data-i18n="navChangelog">版本說明</a>
         <a href="https://github.com/begin0808/studio0808-guard" data-i18n="navRepo">原始碼庫</a>
         <a href="https://github.com/begin0808/studio0808-guard/releases" data-i18n="footReleases">版本下載</a>
-        <a href="https://github.com/begin0808/studio0808-guard/issues" data-i18n="footIssues">誤報申訴</a>
+        <a href="https://github.com/begin0808/studio0808-guard/discussions" data-i18n="footDiscussions">社群討論區</a>
+        <a href="https://github.com/begin0808/studio0808-guard/issues" data-i18n="footIssues">誤報回報</a>
         <a href="https://github.com/begin0808/studio0808-guard/blob/main/CODE_SIGNING_POLICY.md" data-i18n="footSigning">建置與隱私政策</a>
         <a href="https://github.com/begin0808/studio0808-guard/blob/main/LICENSE" data-i18n="footLicense">開源授權</a>
       </div>
@@ -1282,6 +1390,7 @@
         brandTag: "Free & Open Source",
         navPreview: "Interface",
         navFeatures: "Protection",
+        navFaq: "FAQ",
         navChangelog: "Changelog",
         navSigs: "Signature Feed",
         navManual: "User Manual",
@@ -1341,6 +1450,20 @@
         f5d: "ChaCha20-Poly1305 encrypted quarantine with one-click Restore & Exclude, VirusTotal hash lookup, automatic age/size pruning, and anti-symlink LPE guards.",
         f6t: "Zero Telemetry · Offline Mode",
         f6d: "Zero analytics and zero file uploads. Toggle 100% offline mode to hard-block all outbound traffic and update via USB bundles.",
+        faqTitle: "Frequently Asked Questions & Security Transparency",
+        faqSub: "Clear, straightforward answers about installer prompts, checksum verification, and how we protect your privacy.",
+        faq1q: "Why does Windows SmartScreen or another antivirus warn about the installer?",
+        faq1a1: "This is not malware. Studio0808 Guard is a free, community-driven open-source project and does not yet hold a commercial code-signing certificate. Windows SmartScreen and some third-party AV products warn by default on newly published, unsigned installers.",
+        faq1a2: "Every official installer is compiled directly on public GitHub Actions runners with zero manual repackaging and zero bundled adware. Verify the SHA-256 checksum against SHA256SUMS.txt, then choose 'More info -> Run anyway'.",
+        faq2q: "How can I verify my downloaded installer has not been tampered with?",
+        faq2a1: "Each GitHub Release ships with a SHA256SUMS.txt checksum manifest. Run the PowerShell command below and confirm the hash matches the release page exactly:",
+        faq3q: "Do I need to disable Windows Defender? Can this cause blue screens (BSOD)?",
+        faq3a1: "No! Studio0808 Guard is 100% driverless and runs strictly in user mode, so it cannot cause kernel crashes or BSODs and coexists safely alongside Windows Defender as an independent second layer of defense.",
+        faq4q: "Does Studio0808 Guard ever upload my files or collect personal data?",
+        faq4a1: "The full source code is public on GitHub under MPL-2.0 for anyone to inspect, certified with the Linux Foundation OpenSSF Best Practices Passing badge, and continuously checked by GitHub CodeQL and cargo audit.",
+        faq4a2: "There is zero telemetry, zero analytics, and zero file content or path uploads. Enabling Offline Mode in Privacy Settings hard-blocks all outbound network traffic.",
+        faq5q: "What if a legitimate file is flagged by mistake?",
+        faq5a1: "Quarantined files are encrypted and stored safely in the Quarantine Vault rather than permanently deleted. You can one-click 'Restore & Exclude' anytime, or submit the file's SHA-256 (never the file itself) on GitHub Issues for fast allowlist remediation.",
         feedTitle: "Live Signed Signature Feed",
         feedSub: "Published automatically every 8 hours (01:43 / 09:43 / 17:43 UTC+8) for free background signature updates.",
         feedBadge: "Online · Ed25519 Signed",
@@ -1353,6 +1476,7 @@
         feedDeploy: "Deployment Guide",
         footCopy: "Studio0808 Guard · Licensed under MPL-2.0 · Built with Rust",
         footReleases: "Releases",
+        footDiscussions: "Discussions",
         footIssues: "Report False Positive",
         footSigning: "Build & Privacy Policy",
         footLicense: "License"
