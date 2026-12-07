@@ -7,6 +7,7 @@
 > 輕量、無驅動、零隱私外洩的 Rust 開源 Windows 防毒軟體，與 Windows Defender 和平共存。
 
 [![Website](https://img.shields.io/badge/Website-studio0808--guard-16a34a)](https://begin0808.github.io/studio0808-guard/)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17598/badge)](https://www.bestpractices.dev/projects/17598)
 [![CI Security](https://github.com/begin0808/studio0808-guard/actions/workflows/ci-security.yml/badge.svg)](https://github.com/begin0808/studio0808-guard/actions/workflows/ci-security.yml)
 [![CodeQL](https://github.com/begin0808/studio0808-guard/actions/workflows/codeql.yml/badge.svg)](https://github.com/begin0808/studio0808-guard/actions/workflows/codeql.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-brightgreen.svg)](LICENSE)

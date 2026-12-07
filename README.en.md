@@ -7,6 +7,7 @@
 > A lightweight, driverless, privacy-first open-source antivirus for Windows — built in Rust to coexist peacefully with Windows Defender.
 
 [![Website](https://img.shields.io/badge/Website-studio0808--guard-16a34a)](https://begin0808.github.io/studio0808-guard/)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17598/badge)](https://www.bestpractices.dev/projects/17598)
 [![CI Security](https://github.com/begin0808/studio0808-guard/actions/workflows/ci-security.yml/badge.svg)](https://github.com/begin0808/studio0808-guard/actions/workflows/ci-security.yml)
 [![CodeQL](https://github.com/begin0808/studio0808-guard/actions/workflows/codeql.yml/badge.svg)](https://github.com/begin0808/studio0808-guard/actions/workflows/codeql.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-brightgreen.svg)](LICENSE)
