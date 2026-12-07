@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Studio0808 Guard",
   "mainBinaryName": "s8guard-ui",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "identifier": "com.studio0808.guard",
   "build": {
     "beforeDevCommand": "npm run dev",

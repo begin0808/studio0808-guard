@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)
+)]
 
 //! Shared data models, configuration, error types, and IPC protocol contracts
 //! for Studio0808 Guard (`s8guard`).

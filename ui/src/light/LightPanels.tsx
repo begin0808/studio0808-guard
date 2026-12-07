@@ -1450,34 +1450,53 @@ export function ReportsPanel() {
         )}
 
         {usbRescueResult && (
-          <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/70 p-3.5 text-xs text-emerald-900">
-            <div className="flex items-center gap-2 font-semibold">
-              <CheckCircle2 size={15} className="shrink-0 text-guard-green" />
-              <span>
-                {usbRescueResult.unhidden_folders === 0 &&
-                usbRescueResult.unhidden_files === 0 &&
-                usbRescueResult.quarantined_lures === 0
-                  ? t("usbRescueNothingHidden")
-                  : t("usbRescueSummary", {
-                      drive: usbRescueResult.drive_root,
-                      folders: usbRescueResult.unhidden_folders,
-                      files: usbRescueResult.unhidden_files,
-                      lures: usbRescueResult.quarantined_lures,
-                      skipped: usbRescueResult.skipped_system,
-                      ms: usbRescueResult.duration_ms,
-                    })}
-              </span>
+          <div className="mt-3 space-y-2">
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 p-3.5 text-xs text-emerald-900">
+              <div className="flex items-center gap-2 font-semibold">
+                <CheckCircle2 size={15} className="shrink-0 text-guard-green" />
+                <span>
+                  {usbRescueResult.unhidden_folders === 0 &&
+                  usbRescueResult.unhidden_files === 0 &&
+                  usbRescueResult.quarantined_lures === 0 &&
+                  (usbRescueResult.detected_lures ?? 0) === 0
+                    ? t("usbRescueNothingHidden")
+                    : t("usbRescueSummary", {
+                        drive: usbRescueResult.drive_root,
+                        folders: usbRescueResult.unhidden_folders,
+                        files: usbRescueResult.unhidden_files,
+                        lures: usbRescueResult.quarantined_lures,
+                        skipped: usbRescueResult.skipped_system,
+                        ms: usbRescueResult.duration_ms,
+                      })}
+                </span>
+              </div>
+              {usbRescueResult.rescued_names.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {usbRescueResult.rescued_names.slice(0, 12).map((name, i) => (
+                    <span
+                      key={`${name}-${i}`}
+                      className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700 shadow-xs"
+                    >
+                      <SafeText text={name} />
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
-            {usbRescueResult.rescued_names.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {usbRescueResult.rescued_names.slice(0, 12).map((name, i) => (
-                  <span
-                    key={`${name}-${i}`}
-                    className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700 shadow-xs"
-                  >
-                    <SafeText text={name} />
-                  </span>
-                ))}
+            {(usbRescueResult.failed_lures ?? 0) > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-3 text-xs text-amber-900">
+                <div className="font-semibold">
+                  {t("usbRescueFailedLures", { failed: usbRescueResult.failed_lures ?? 0 })}
+                </div>
+                {(usbRescueResult.failed_lure_paths ?? []).length > 0 && (
+                  <ul className="mt-1.5 space-y-1 font-mono text-[11px] text-amber-800">
+                    {(usbRescueResult.failed_lure_paths ?? []).map((p, idx) => (
+                      <li key={`${p}-${idx}`}>
+                        <SafeText text={p} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
           </div>
@@ -1522,15 +1541,34 @@ export function ReportsPanel() {
             <span>{t("clipboardClean")}</span>
           </div>
         ) : (
-          <div className="mt-3 rounded-xl border border-rose-300 bg-rose-50/70 p-3.5 text-xs text-rose-900">
-            <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-rose-700">
+          <div
+            className={[
+              "mt-3 rounded-xl border p-3.5 text-xs",
+              clipboardResult.risk_level === "suspicious"
+                ? "border-amber-300 bg-amber-50/70 text-amber-900"
+                : "border-rose-300 bg-rose-50/70 text-rose-900",
+            ].join(" ")}
+          >
+            <div
+              className={[
+                "flex flex-wrap items-center justify-between gap-2 font-semibold",
+                clipboardResult.risk_level === "suspicious" ? "text-amber-800" : "text-rose-700",
+              ].join(" ")}
+            >
               <span>
                 {lang === "en"
                   ? (clipboardResult.reason_en ?? clipboardResult.reason_zh)
                   : (clipboardResult.reason_zh ?? clipboardResult.reason_en)}
               </span>
               {clipboardResult.threat_type && (
-                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 font-mono text-[11px] text-rose-700">
+                <span
+                  className={[
+                    "rounded-full px-2.5 py-0.5 font-mono text-[11px]",
+                    clipboardResult.risk_level === "suspicious"
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-rose-100 text-rose-700",
+                  ].join(" ")}
+                >
                   {clipboardResult.threat_type}
                 </span>
               )}
@@ -1540,7 +1578,9 @@ export function ReportsPanel() {
                 <SafeText text={clipboardResult.snippet_preview} />
               </div>
             )}
-            <div className="mt-2 font-medium text-rose-800">{t("clipboardDangerHint")}</div>
+            {clipboardResult.risk_level !== "suspicious" && (
+              <div className="mt-2 font-medium text-rose-800">{t("clipboardDangerHint")}</div>
+            )}
           </div>
         )}
       </Section>
@@ -1575,7 +1615,9 @@ export function ReportsPanel() {
                 ? "bg-emerald-100 text-emerald-700"
                 : fileAuthReport.signer_status === "invalid"
                   ? "bg-rose-100 text-rose-700"
-                  : "bg-amber-100 text-amber-800";
+                  : fileAuthReport.signer_status === "unknown"
+                    ? "bg-slate-200 text-slate-700"
+                    : "bg-amber-100 text-amber-800";
             const signerLabel =
               fileAuthReport.signer_status === "trusted_os"
                 ? t("fileAuthSignerOs")
@@ -1583,7 +1625,25 @@ export function ReportsPanel() {
                   ? t("fileAuthSignerThirdParty")
                   : fileAuthReport.signer_status === "invalid"
                     ? t("fileAuthSignerInvalid")
-                    : t("fileAuthSignerUnsigned");
+                    : fileAuthReport.signer_status === "unknown"
+                      ? t("fileAuthSignerUnknown")
+                      : t("fileAuthSignerUnsigned");
+            const verdictTone =
+              vCls === "malicious"
+                ? "bg-rose-100 text-rose-700"
+                : vCls === "suspicious" || vCls === "skipped" || vCls === "error"
+                  ? "bg-amber-100 text-amber-800"
+                  : "bg-emerald-100 text-emerald-700";
+            const verdictText =
+              vCls === "malicious"
+                ? `${t("fileAuthMalicious")} (${threatName(fileAuthReport.scan_verdict)})`
+                : vCls === "suspicious"
+                  ? `${t("fileAuthSuspicious")} (${threatName(fileAuthReport.scan_verdict)})`
+                  : vCls === "skipped"
+                    ? t("fileAuthSkipped")
+                    : vCls === "error"
+                      ? t("fileAuthError")
+                      : t("fileAuthClean");
             return (
               <div className="mt-3 space-y-2 rounded-xl border border-slate-200/80 bg-white p-3.5 text-xs shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1599,21 +1659,8 @@ export function ReportsPanel() {
                     <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${signerTone}`}>
                       {signerLabel}
                     </span>
-                    <span
-                      className={[
-                        "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
-                        vCls === "malicious"
-                          ? "bg-rose-100 text-rose-700"
-                          : vCls === "suspicious"
-                            ? "bg-amber-100 text-amber-800"
-                            : "bg-emerald-100 text-emerald-700",
-                      ].join(" ")}
-                    >
-                      {vCls === "malicious"
-                        ? `${t("fileAuthMalicious")} (${threatName(fileAuthReport.scan_verdict)})`
-                        : vCls === "suspicious"
-                          ? `${t("fileAuthSuspicious")} (${threatName(fileAuthReport.scan_verdict)})`
-                          : t("fileAuthClean")}
+                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${verdictTone}`}>
+                      {verdictText}
                     </span>
                     {(vCls === "malicious" || vCls === "suspicious") && (
                       <button

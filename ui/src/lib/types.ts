@@ -280,6 +280,9 @@ export interface UsbRescueSummary {
   unhidden_folders: number;
   unhidden_files: number;
   quarantined_lures: number;
+  detected_lures?: number;
+  failed_lures?: number;
+  failed_lure_paths?: string[];
   skipped_system: number;
   duration_ms: number;
   rescued_names: string[];
@@ -299,7 +302,7 @@ export interface FileAuthenticityReport {
   file_name: string;
   size_bytes: number;
   sha256: string;
-  signer_status: "trusted_os" | "trusted_third_party" | "unsigned" | "invalid" | string;
+  signer_status: "trusted_os" | "trusted_third_party" | "unsigned" | "invalid" | "unknown" | string;
   signer_subject: string | null;
   scan_verdict: ScanVerdict;
   duration_ms: number;

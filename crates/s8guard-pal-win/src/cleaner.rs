@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Privacy-safe Windows temporary file & browser cache cleaner (`v1.10.0`).
+//! Privacy-safe Windows temporary file & browser cache cleaner (`v1.10.1`).
 //!
-//! Strict safety & privacy whitelist:
-//! - ONLY inspects/cleans regenerable cache directories (`%TEMP%` and Chromium/Firefox
-//!   image/code cache folders).
+//! Strict safety & privacy invariants:
+//! - ONLY inspects/cleans regenerable user cache directories (`%TEMP%` and Chromium/Firefox
+//!   image/code cache folders across all user profiles).
 //! - NEVER touches browser passwords (`Login Data`), cookies, sessions, history,
 //!   bookmarks, saved forms, or user documents.
-//! - Skips recently modified temp files (< 10 minutes old) to avoid interfering with
-//!   active installers or running applications.
-//! - Strictly refuses symlinks and NTFS junctions (`FILE_ATTRIBUTE_REPARSE_POINT`).
+//! - Hard-refuses system-shared temp paths (`C:\Windows\Temp`, `%SystemRoot%`,
+//!   `systemprofile`) so a privileged service can never be coerced into deleting
+//!   attacker-planted junctions in shared directories (P0-01 / P1-01 fix).
+//! - Deletes strictly via verified Win32 file handles (`fs_guard::safe_delete_by_handle`,
+//!   `FILE_FLAG_OPEN_REPARSE_POINT` + `GetFinalPathNameByHandleW` + `FileDispositionInfoEx`)
+//!   so ancestor junction TOCTOU swaps are blocked.
+//! - Skips recently modified files and directories (< 10 minutes old) to avoid
+//!   interfering with active installers or running applications.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -18,9 +23,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileAttributesW, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
 };
 
+use crate::fs_guard;
 use crate::win_util::WidePath;
 
-/// Minimum age for `%TEMP%` files before cleanup (10 minutes) to avoid breaking active installers.
+/// Minimum age for `%TEMP%` files and empty directories before cleanup (10 minutes).
 const TEMP_MIN_AGE: Duration = Duration::from_secs(600);
 /// Hard cap on files visited per category to keep scan/cleanup snappy and bounded.
 const MAX_FILES_PER_CATEGORY: usize = 50_000;
@@ -46,27 +52,85 @@ pub struct RawSafeCleanupSummary {
     pub categories: Vec<RawCleanupCategory>,
 }
 
-/// Scans safe temporary and browser cache directories (read-only dry run).
+/// Returns `true` if `path` points to a system-shared or `LocalSystem` profile
+/// directory (e.g. `C:\Windows\Temp` or `systemprofile`) that must NEVER be cleaned.
+#[must_use]
+pub fn is_forbidden_system_cleanup_root(path: &Path) -> bool {
+    let norm = path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    if norm.contains("\\systemprofile\\") || norm.ends_with("\\systemprofile") {
+        return true;
+    }
+    if norm.contains("\\windows\\temp") || norm.ends_with("\\windows\\temp") {
+        return true;
+    }
+    if let Ok(sys_root) = std::env::var("SystemRoot") {
+        let sr = sys_root
+            .trim()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase();
+        if !sr.is_empty() && (norm == sr || norm.starts_with(&format!("{sr}\\"))) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Scans safe temporary and browser cache directories for the current user (read-only dry run).
 #[must_use]
 pub fn scan_safe_cleanup_targets() -> RawSafeCleanupSummary {
     run_cleanup_pass(false)
 }
 
-/// Deletes safe temporary and browser cache files (skipping locked, recent, and reparse entries).
+/// Deletes safe temporary and browser cache files for the current user using handle-pinned
+/// anti-reparse deletion (skipping locked, recent, system, and reparse entries).
 #[must_use]
 pub fn execute_safe_cleanup() -> RawSafeCleanupSummary {
     run_cleanup_pass(true)
+}
+
+fn collect_chromium_cache_roots(user_data_dir: &Path, out: &mut Vec<PathBuf>) {
+    if !user_data_dir.is_dir()
+        || is_reparse_point(user_data_dir)
+        || is_forbidden_system_cleanup_root(user_data_dir)
+    {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(user_data_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let prof = entry.path();
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name != "default" && !name.starts_with("profile ") {
+            continue;
+        }
+        if !prof.is_dir() || is_reparse_point(&prof) {
+            continue;
+        }
+        for sub in [
+            prof.join("Cache").join("Cache_Data"),
+            prof.join("Code Cache"),
+        ] {
+            if sub.is_dir() && !is_reparse_point(&sub) {
+                out.push(sub);
+            }
+        }
+    }
 }
 
 fn run_cleanup_pass(delete: bool) -> RawSafeCleanupSummary {
     let mut categories = Vec::new();
     let now = SystemTime::now();
 
-    // 1. Windows User Temp (`%TEMP%`)
+    // 1. Windows User Temp (`%TEMP%`) — strictly refuses `C:\Windows\Temp` / `systemprofile`.
     let mut temp_roots = Vec::new();
     if let Ok(temp) = std::env::var("TEMP") {
         let p = PathBuf::from(temp.trim());
-        if p.is_dir() {
+        if p.is_dir() && !is_forbidden_system_cleanup_root(&p) && !is_reparse_point(&p) {
             temp_roots.push(p);
         }
     }
@@ -80,42 +144,35 @@ fn run_cleanup_pass(delete: bool) -> RawSafeCleanupSummary {
         delete,
     ));
 
-    // 2. Chromium browser caches (Chrome / Edge / Brave — strictly Cache & Code Cache only!)
+    // 2. Chromium browser caches across Default + Profile * (strictly Cache & Code Cache only!)
     let mut browser_cache_roots = Vec::new();
     if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
         let base = PathBuf::from(local_app.trim());
-        let chromium_profiles = [
-            base.join("Google")
-                .join("Chrome")
-                .join("User Data")
-                .join("Default"),
-            base.join("Microsoft")
-                .join("Edge")
-                .join("User Data")
-                .join("Default"),
-            base.join("BraveSoftware")
-                .join("Brave-Browser")
-                .join("User Data")
-                .join("Default"),
-        ];
-        for prof in chromium_profiles {
-            for sub in [
-                prof.join("Cache").join("Cache_Data"),
-                prof.join("Code Cache"),
+        if base.is_dir() && !is_forbidden_system_cleanup_root(&base) && !is_reparse_point(&base) {
+            for ud in [
+                base.join("Google").join("Chrome").join("User Data"),
+                base.join("Microsoft").join("Edge").join("User Data"),
+                base.join("BraveSoftware")
+                    .join("Brave-Browser")
+                    .join("User Data"),
             ] {
-                if sub.is_dir() {
-                    browser_cache_roots.push(sub);
-                }
+                collect_chromium_cache_roots(&ud, &mut browser_cache_roots);
             }
-        }
 
-        // Firefox cache2/entries only (never touches places.sqlite / logins.json / cookies.sqlite)
-        let ff_profiles = base.join("Mozilla").join("Firefox").join("Profiles");
-        if let Ok(entries) = std::fs::read_dir(ff_profiles) {
-            for entry in entries.flatten() {
-                let c2 = entry.path().join("cache2").join("entries");
-                if c2.is_dir() {
-                    browser_cache_roots.push(c2);
+            // Firefox cache2/entries only (never touches places.sqlite / logins.json / cookies.sqlite)
+            let ff_profiles = base.join("Mozilla").join("Firefox").join("Profiles");
+            if ff_profiles.is_dir() && !is_reparse_point(&ff_profiles) {
+                if let Ok(entries) = std::fs::read_dir(ff_profiles) {
+                    for entry in entries.flatten() {
+                        let prof = entry.path();
+                        if is_reparse_point(&prof) {
+                            continue;
+                        }
+                        let c2 = prof.join("cache2").join("entries");
+                        if c2.is_dir() && !is_reparse_point(&c2) {
+                            browser_cache_roots.push(c2);
+                        }
+                    }
                 }
             }
         }
@@ -159,10 +216,11 @@ pub(crate) fn process_category(
     let mut visited: usize = 0;
 
     for root in roots {
-        if is_reparse_point(root) {
+        if is_forbidden_system_cleanup_root(root) || is_reparse_point(root) {
             continue;
         }
         walk_cache_dir(
+            root,
             root,
             0,
             min_age,
@@ -185,8 +243,24 @@ pub(crate) fn process_category(
     }
 }
 
+fn is_too_recent(meta: &std::fs::Metadata, min_age: Option<Duration>, now: SystemTime) -> bool {
+    let Some(age_floor) = min_age else {
+        return false;
+    };
+    if let Ok(modified) = meta.modified() {
+        match now.duration_since(modified) {
+            Ok(elapsed) => elapsed < age_floor,
+            // Future timestamp -> skip safely.
+            Err(_) => true,
+        }
+    } else {
+        false
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn walk_cache_dir(
+    root: &Path,
     dir: &Path,
     depth: usize,
     min_age: Option<Duration>,
@@ -221,7 +295,9 @@ fn walk_cache_dir(
             continue;
         }
         if meta.is_dir() {
+            let dir_too_recent = is_too_recent(&meta, min_age, now);
             walk_cache_dir(
+                root,
                 &path,
                 depth + 1,
                 min_age,
@@ -232,9 +308,9 @@ fn walk_cache_dir(
                 total_bytes,
                 skipped_locked,
             );
-            if delete {
-                // Opportunistically remove empty cache subdirectories (ignore non-empty errors).
-                let _ = std::fs::remove_dir(&path);
+            if delete && !dir_too_recent {
+                // Handle-pinned removal of empty cache subdirectories (never follows junctions).
+                let _ = fs_guard::safe_delete_by_handle(&path, root, true);
             }
             continue;
         }
@@ -243,22 +319,13 @@ fn walk_cache_dir(
         }
         *visited = visited.saturating_add(1);
 
-        if let Some(age_floor) = min_age {
-            if let Ok(modified) = meta.modified() {
-                if let Ok(elapsed) = now.duration_since(modified) {
-                    if elapsed < age_floor {
-                        continue;
-                    }
-                } else {
-                    // Future timestamp -> skip safely.
-                    continue;
-                }
-            }
+        if is_too_recent(&meta, min_age, now) {
+            continue;
         }
 
         let len = meta.len();
         if delete {
-            match std::fs::remove_file(&path) {
+            match fs_guard::safe_delete_by_handle(&path, root, false) {
                 Ok(()) => {
                     *file_count = file_count.saturating_add(1);
                     *total_bytes = total_bytes.saturating_add(len);
@@ -288,7 +355,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scans_and_cleans_cache_files_cleanly() {
+    fn refuses_system_shared_temp_and_systemprofile_roots() {
+        assert!(is_forbidden_system_cleanup_root(Path::new(
+            r"C:\Windows\Temp"
+        )));
+        assert!(is_forbidden_system_cleanup_root(Path::new(
+            r"C:\Windows\System32\config\systemprofile\AppData\Local"
+        )));
+        assert!(!is_forbidden_system_cleanup_root(Path::new(
+            r"C:\Users\Teacher\AppData\Local\Temp"
+        )));
+    }
+
+    #[test]
+    fn scans_and_cleans_cache_files_by_handle_cleanly() {
         let dir = tempfile::tempdir().expect("tempdir");
         let f1 = dir.path().join("cache_01.tmp");
         let sub = dir.path().join("sub");
@@ -322,5 +402,24 @@ mod tests {
         assert_eq!(cleaned.file_count, 2);
         assert_eq!(cleaned.total_bytes, 6144);
         assert!(!f1.exists() && !f2.exists());
+        assert!(!sub.exists());
+    }
+
+    #[test]
+    fn discovers_multi_profile_chromium_caches_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ud = dir.path().join("User Data");
+        let p0 = ud.join("Default").join("Cache").join("Cache_Data");
+        let p1 = ud.join("Profile 1").join("Code Cache");
+        let secrets = ud.join("Profile 1").join("Login Data");
+        std::fs::create_dir_all(&p0).expect("p0");
+        std::fs::create_dir_all(&p1).expect("p1");
+        std::fs::write(&secrets, b"secret-db").expect("secrets");
+
+        let mut roots = Vec::new();
+        collect_chromium_cache_roots(&ud, &mut roots);
+        assert_eq!(roots.len(), 2);
+        assert!(roots.contains(&p0));
+        assert!(roots.contains(&p1));
     }
 }

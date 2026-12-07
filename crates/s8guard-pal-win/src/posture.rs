@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Read-only Windows host security posture assessor (`v1.8.0`).
+//! Windows host security posture assessor & allowlisted one-click remediations (`v1.10.1`).
 //!
-//! Inspects 6 high-impact OS hardening controls via `KEY_READ` Win32 Registry APIs
-//! (zero shell execution, zero privilege elevation required):
+//! Inspects 7 high-impact OS hardening controls via `KEY_READ` Win32 Registry APIs:
 //! 1. UAC (User Account Control) — 15 pts
-//! 2. Windows Firewall (Standard & Public profiles) — 20 pts
+//! 2. Windows Firewall (Standard & Public profiles, plus GPO check) — 15 pts
 //! 3. Windows Defender Real-Time Protection — 15 pts
 //! 4. Remote Desktop (RDP) exposure & NLA — 15 pts
-//! 5. SMBv1 legacy ransomware protocol disabled — 15 pts
-//! 6. SmartScreen file/app reputation — 10 pts
+//! 5. SMBv1 legacy ransomware protocol disabled (server & client) — 15 pts
+//! 6. SmartScreen file/app reputation (plus GPO check) — 10 pts
+//! 7. File Explorer show file extensions (`HKCU`, evaluated in user session) — 5 pts
 //!
-//! The daemon adds a 7th check for Studio0808 Guard's own shields worth 10 pts (100 total).
+//! OS total = 90 pts; daemon adds Studio0808 Guard's own shields worth 10 pts (100 total).
 
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
@@ -23,13 +23,14 @@ use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_EXPAND_SZ,
     REG_OPTION_NON_VOLATILE, REG_SZ,
 };
+use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
 struct RegKeyGuard(HKEY);
 
 impl Drop for RegKeyGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: `self.0` was opened read-only by `RegOpenKeyExW`.
+            // SAFETY: `self.0` was opened or created by `RegOpenKeyExW` / `RegCreateKeyExW`.
             unsafe {
                 RegCloseKey(self.0);
             }
@@ -253,21 +254,42 @@ pub fn evaluate_windows_posture_checks() -> Vec<SecurityPostureCheck> {
     ]
 }
 
-/// Applies a strictly allowlisted one-click hardening remediation (`v1.10.0`).
+/// Evaluates ONLY the per-user File Explorer extensions setting (`HKCU`, max 5 pts).
+/// Call this from the interactive user process (`s8guard-ui`) so `HKEY_CURRENT_USER`
+/// reads the actual logged-in desktop user instead of Session 0 `LocalSystem` (P1-03 fix).
+#[must_use]
+pub fn evaluate_explorer_extensions_check() -> SecurityPostureCheck {
+    check_explorer_extensions()
+}
+
+/// Enables "Show file extensions" in the calling user's `HKCU` hive and notifies
+/// Windows Shell immediately (`v1.10.1`, P1-03 fix).
+pub fn fix_explorer_extensions_current_user() -> Result<(String, String), S8Error> {
+    write_reg_dword(
+        HKEY_CURRENT_USER,
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+        "HideFileExt",
+        0,
+    )?;
+    // SAFETY: `SHChangeNotify` with null PIDLs safely notifies Explorer to refresh shell state.
+    unsafe {
+        SHChangeNotify(
+            SHCNE_ASSOCCHANGED as i32,
+            SHCNF_IDLIST,
+            std::ptr::null(),
+            std::ptr::null(),
+        );
+    }
+    Ok((
+        "已開啟檔案總管「顯示副檔名」，並通知桌面更新；以後可一眼辨識像「照片.jpg.exe」的偽裝執行檔".to_string(),
+        "Enabled 'Show file extensions' in Windows Explorer and refreshed shell state to expose disguised executables like photo.jpg.exe".to_string(),
+    ))
+}
+
+/// Applies a strictly allowlisted one-click hardening remediation (`v1.10.1`).
 pub fn apply_posture_remediation(check_id: &str) -> Result<(String, String), S8Error> {
     match check_id {
-        "explorer_extensions" => {
-            write_reg_dword(
-                HKEY_CURRENT_USER,
-                r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-                "HideFileExt",
-                0,
-            )?;
-            Ok((
-                "已開啟檔案總管「顯示副檔名」，以後可一眼辨識像「照片.jpg.exe」的偽裝執行檔（重開檔案總管視窗即生效）".to_string(),
-                "Enabled 'Show file extensions' in Windows Explorer to expose disguised executables like photo.jpg.exe".to_string(),
-            ))
-        }
+        "explorer_extensions" => fix_explorer_extensions_current_user(),
         "smbv1" => {
             write_reg_dword(
                 HKEY_LOCAL_MACHINE,
@@ -275,9 +297,18 @@ pub fn apply_posture_remediation(check_id: &str) -> Result<(String, String), S8E
                 "SMB1",
                 0,
             )?;
+            // Also disable the legacy SMBv1 client driver (`mrxsmb10`) if present (P2-06 fix).
+            if read_hklm_dword(r"SYSTEM\CurrentControlSet\Services\mrxsmb10", "Start").is_some() {
+                write_reg_dword(
+                    HKEY_LOCAL_MACHINE,
+                    r"SYSTEM\CurrentControlSet\Services\mrxsmb10",
+                    "Start",
+                    4,
+                )?;
+            }
             Ok((
-                "已停用老舊 SMBv1 伺服器協定，建議重新啟動電腦使設定完全生效".to_string(),
-                "Disabled legacy SMBv1 server protocol; reboot recommended to finalize".to_string(),
+                "已停用老舊 SMBv1 伺服器與用戶端驅動設定，請重新啟動電腦使設定完全生效".to_string(),
+                "Disabled legacy SMBv1 server & client driver configuration; reboot required to fully take effect".to_string(),
             ))
         }
         "firewall" => {
@@ -303,11 +334,12 @@ pub fn apply_posture_remediation(check_id: &str) -> Result<(String, String), S8E
                 HKEY_LOCAL_MACHINE,
                 r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer",
                 "SmartScreenEnabled",
-                "RequireAdmin",
+                "Warn",
             )?;
             Ok((
-                "已重新開啟 Windows SmartScreen 應用程式信譽檢查".to_string(),
-                "Re-enabled Windows SmartScreen application reputation filter".to_string(),
+                "已重新開啟 Windows SmartScreen 應用程式信譽警示（標準警告模式）".to_string(),
+                "Re-enabled Windows SmartScreen application reputation filter (standard Warn mode)"
+                    .to_string(),
             ))
         }
         _ => Err(S8Error::InvalidConfig(format!(
@@ -334,17 +366,39 @@ fn check_uac() -> SecurityPostureCheck {
 }
 
 fn check_firewall() -> SecurityPostureCheck {
-    let std_fw = read_hklm_dword(
-        r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile",
+    let gpo_std = read_hklm_dword(
+        r"SOFTWARE\Policies\Microsoft\WindowsFirewall\StandardProfile",
         "EnableFirewall",
-    )
-    .unwrap_or(1);
-    let pub_fw = read_hklm_dword(
-        r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile",
+    );
+    let gpo_pub = read_hklm_dword(
+        r"SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile",
         "EnableFirewall",
-    )
-    .unwrap_or(1);
-    score_firewall(std_fw == 1, pub_fw == 1)
+    );
+    let std_fw = gpo_std.unwrap_or_else(|| {
+        read_hklm_dword(
+            r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile",
+            "EnableFirewall",
+        )
+        .unwrap_or(1)
+    });
+    let pub_fw = gpo_pub.unwrap_or_else(|| {
+        read_hklm_dword(
+            r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile",
+            "EnableFirewall",
+        )
+        .unwrap_or(1)
+    });
+    let mut chk = score_firewall(std_fw == 1, pub_fw == 1);
+    if (gpo_std == Some(0) || gpo_pub == Some(0)) && chk.status != "pass" {
+        chk.fixable = false;
+        chk.remediation_zh =
+            Some("此設定由組織群組原則（GPO）強制控管，請聯繫系統管理員調整防火牆原則".to_string());
+        chk.remediation_en = Some(
+            "Controlled by Group Policy (GPO); contact your administrator to update firewall policy"
+                .to_string(),
+        );
+    }
+    chk
 }
 
 fn check_defender() -> SecurityPostureCheck {
@@ -388,11 +442,25 @@ fn check_smbv1() -> SecurityPostureCheck {
 }
 
 fn check_smartscreen() -> SecurityPostureCheck {
+    let gpo_val = read_hklm_dword(
+        r"SOFTWARE\Policies\Microsoft\Windows\System",
+        "EnableSmartScreen",
+    );
+    if gpo_val == Some(0) {
+        let mut chk = score_smartscreen(false);
+        chk.fixable = false;
+        chk.remediation_zh =
+            Some("SmartScreen 由組織群組原則（GPO）強制關閉，請聯繫系統管理員調整原則".to_string());
+        chk.remediation_en = Some(
+            "SmartScreen is disabled by Group Policy (GPO); contact your administrator".to_string(),
+        );
+        return chk;
+    }
     let val = read_hklm_string(
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer",
         "SmartScreenEnabled",
     )
-    .unwrap_or_else(|| "RequireAdmin".to_string());
+    .unwrap_or_else(|| "Warn".to_string());
     score_smartscreen(!val.eq_ignore_ascii_case("off"))
 }
 

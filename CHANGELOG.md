@@ -4,6 +4,15 @@ All notable changes to **Studio0808 Guard** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 Full bilingual release notes are also published at https://begin0808.github.io/studio0808-guard/changelog.html.
 
+## [1.10.1] - 2026-12-07
+
+### Security & Architecture Hardening (Independent Audit Remediation)
+- **Eliminated Session-0 `LocalSystem` Safe-Cleaner LPE & Target Mismatch (`P0-01`, `P1-01`)**: Moved Safe Space Cleaner directly into the standard-user desktop process (`s8guard-ui`), hard-blocked `C:\Windows\Temp` and `systemprofile` roots inside `cleaner.rs`, replaced path-based removal with handle-pinned anti-reparse deletion (`fs_guard::safe_delete_by_handle` + `FileDispositionInfoEx`), added multi-profile Chromium (`Default` + `Profile *`) support, and applied 10-minute age protection to empty directories.
+- **Interactive User-Session Clipboard Guard & HKCU Extensions Fix (`P1-02`, `P1-03`)**: Moved live clipboard ClickFix monitoring, inspection, clearing, and per-user `HKCU` File Explorer extensions check/remediation (`SHChangeNotify` instant refresh) into `s8guard-ui` (interactive Session 1+) so installed Windows Service deployments monitor the real desktop clipboard and update the logged-in user's real Explorer settings.
+- **Hardened File Authenticity Inspector (`P2-01`, `P2-02`, `P2-03`, `P3-09`)**: Verified logged-in user read permission before daemon handoff (closing multi-user SYSTEM hash oracle), enforced a 512 MiB cap and single-flight concurrency semaphore, surfaced `Skipped` / `Error` / `Unknown` states with distinct amber/neutral badges instead of green Clean.
+- **Upgraded ClickFix Rules & Reduced False Positives (`P2-04`, `P2-05`, `P3-02`, `P3-03`)**: Added caret (`^`) / backtick normalization, line-by-line evaluation (closing >4-line and >8 KiB padding bypasses), `-ec`/`msiexec`/`mshta vbscript:`/single-`&` detection, Bidi format-char stripping, busy-clipboard retry without skipping sequence numbers, and downgraded recognized official developer installers (`get.scoop.sh`, `astral.sh`, `bun.sh`, `chocolatey.org`) to `suspicious` confirmation reminders.
+- **Improved Posture Fixes, USB Rescue Reporting, Hosts Audit & Scheduling (`P2-06`, `P2-07`, `P2-08`, `P3-05`, `P3-06`, `P3-07`, `P3-11`)**: SMBv1 fix now disables both server (`SMB1=0`) and client (`mrxsmb10\Start=4`); SmartScreen fix writes standard `Warn` and respects GPO policies; USB Rescue surfaces quarantine failure paths; Hosts audit avoids false alarms on `0.0.0.0` telemetry sinkholes and IPv6 ULA (`fc00::/7`) / link-local (`fe80::/10`) LAN addresses; daily scheduled scans catch up on the due day rather than skipping to day +2; enforced `deny(clippy::unwrap_used, expect_used, panic)` across all workspace crates.
+
 ## [1.10.0] - 2026-12-07
 
 ### Added

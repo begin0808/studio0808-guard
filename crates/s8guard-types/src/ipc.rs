@@ -173,6 +173,12 @@ pub struct UsbRescueSummary {
     pub unhidden_folders: u32,
     pub unhidden_files: u32,
     pub quarantined_lures: u32,
+    #[serde(default)]
+    pub detected_lures: u32,
+    #[serde(default)]
+    pub failed_lures: u32,
+    #[serde(default)]
+    pub failed_lure_paths: Vec<String>,
     pub skipped_system: u32,
     pub duration_ms: u64,
     pub rescued_names: Vec<String>,

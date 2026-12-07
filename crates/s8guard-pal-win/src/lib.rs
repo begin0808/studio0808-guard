@@ -103,12 +103,14 @@ pub use acl_pipe::{
 };
 #[cfg(windows)]
 pub use cleaner::{
-    execute_safe_cleanup, scan_safe_cleanup_targets, RawCleanupCategory, RawSafeCleanupSummary,
+    execute_safe_cleanup, is_forbidden_system_cleanup_root, scan_safe_cleanup_targets,
+    RawCleanupCategory, RawSafeCleanupSummary,
 };
 #[cfg(windows)]
 pub use clipboard_guard::{
     assess_clipboard_text, clear_windows_clipboard, clipboard_sequence_number,
-    inspect_clipboard_for_threats, RawClipboardThreat,
+    inspect_clipboard_for_threats, inspect_clipboard_outcome, ClipboardReadOutcome,
+    RawClipboardThreat,
 };
 #[cfg(windows)]
 pub use dir_watch::{DirChange, DirChangeKind, DirectoryWatcher, WatchBatch, WatchFilter};
@@ -132,7 +134,10 @@ pub use net_audit::{
 #[cfg(windows)]
 pub use platform::{is_locked_error, WindowsPlatform};
 #[cfg(windows)]
-pub use posture::{apply_posture_remediation, evaluate_windows_posture_checks, posture_grade};
+pub use posture::{
+    apply_posture_remediation, evaluate_explorer_extensions_check, evaluate_windows_posture_checks,
+    fix_explorer_extensions_current_user, posture_grade,
+};
 #[cfg(windows)]
 pub use power::{query_host_environment, HostEnvironmentState};
 #[cfg(windows)]

@@ -5,13 +5,15 @@
 //! structured [`UiError`]. Each command is also gated by an explicit
 //! capability permission (see `build.rs` + `capabilities/main-window.json`).
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use s8guard_types::{
     AppConfig, ClipboardInspectionResult, DaemonStatus, FileAuthenticityReport, FrozenProcessInfo,
     HostsAuditSummary, IpcRequest, IpcResponse, MemoryScanSummary, NetworkAuditSummary,
-    ProcessAuditSummary, QuarantineEntry, SafeCleanupSummary, ScanSummary, ScanType,
-    SecurityPostureReport, StartupAuditItem, UsbRescueSummary,
+    ProcessAuditSummary, QuarantineEntry, SafeCleanupCategory, SafeCleanupSummary, ScanSummary,
+    ScanType, SecurityPostureReport, StartupAuditItem, UsbRescueSummary,
 };
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -40,6 +42,51 @@ impl PendingScanState {
 
     fn take(&self) -> Option<String> {
         self.path.lock().ok().and_then(|mut g| g.take())
+    }
+}
+
+/// Tracks interactive user-session clipboard ClickFix guard state (`v1.10.1`, P1-02 fix).
+#[derive(Clone)]
+pub struct ClipboardGuardState {
+    enabled: Arc<AtomicBool>,
+    last_seq: Arc<AtomicU32>,
+}
+
+impl Default for ClipboardGuardState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClipboardGuardState {
+    #[must_use]
+    pub fn new() -> Self {
+        #[cfg(windows)]
+        let initial_seq = s8guard_pal_win::clipboard_sequence_number();
+        #[cfg(not(windows))]
+        let initial_seq = 0;
+        Self {
+            enabled: Arc::new(AtomicBool::new(true)),
+            last_seq: Arc::new(AtomicU32::new(initial_seq)),
+        }
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Acquire)
+    }
+
+    #[must_use]
+    pub fn last_seq(&self) -> u32 {
+        self.last_seq.load(Ordering::Acquire)
+    }
+
+    pub fn store_seq(&self, seq: u32) {
+        self.last_seq.store(seq, Ordering::Release);
     }
 }
 
@@ -172,10 +219,15 @@ pub async fn get_status(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<D
 }
 
 #[tauri::command]
-pub async fn get_config(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<AppConfig> {
+pub async fn get_config(
+    app: AppHandle,
+    bridge: State<'_, Bridge>,
+    clip_state: State<'_, ClipboardGuardState>,
+) -> UiResult<AppConfig> {
     match bridge.request(&app, IpcRequest::GetConfig).await? {
         IpcResponse::Config(cfg) => {
             crate::tray::update_dnd_enabled(cfg.dnd_fullscreen_enabled);
+            clip_state.set_enabled(cfg.clipboard_guard_enabled);
             Ok(cfg)
         }
         other => Err(unexpected("Config", &other)),
@@ -186,6 +238,7 @@ pub async fn get_config(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<A
 pub async fn update_config(
     app: AppHandle,
     bridge: State<'_, Bridge>,
+    clip_state: State<'_, ClipboardGuardState>,
     config: AppConfig,
 ) -> UiResult<AppConfig> {
     config.validate()?;
@@ -200,6 +253,7 @@ pub async fn update_config(
     {
         IpcResponse::Ack => {
             crate::tray::update_dnd_enabled(config.dnd_fullscreen_enabled);
+            clip_state.set_enabled(config.clipboard_guard_enabled);
             Ok(config)
         }
         other => Err(unexpected("Ack", &other)),
@@ -484,7 +538,9 @@ pub async fn audit_network_connections(
     }
 }
 
-/// Runs a read-only Windows host security posture assessment (0–100 score + grade, `v1.8.0`).
+/// Runs a Windows host security posture assessment (0–100 score + grade, `v1.10.1`).
+/// Replaces the per-user `explorer_extensions` check with the real interactive user's
+/// `HKCU` reading so Session 0 `LocalSystem` never reports stale `.DEFAULT` state (P1-03).
 #[tauri::command]
 pub async fn audit_security_posture(
     app: AppHandle,
@@ -494,7 +550,34 @@ pub async fn audit_security_posture(
         .request(&app, IpcRequest::AuditSecurityPosture)
         .await?
     {
-        IpcResponse::SecurityPosture(report) => Ok(report),
+        IpcResponse::SecurityPosture(mut report) => {
+            #[cfg(windows)]
+            {
+                let user_ext = tokio::task::spawn_blocking(
+                    s8guard_pal_win::evaluate_explorer_extensions_check,
+                )
+                .await
+                .map_err(|err| UiError::Daemon(format!("posture HKCU check failed: {err}")))?;
+                if let Some(slot) = report
+                    .checks
+                    .iter_mut()
+                    .find(|c| c.id == "explorer_extensions")
+                {
+                    *slot = user_ext;
+                } else {
+                    report.checks.push(user_ext);
+                }
+                let total_score: u8 = report
+                    .checks
+                    .iter()
+                    .map(|c| c.score)
+                    .fold(0u8, u8::saturating_add)
+                    .min(100);
+                report.score = total_score;
+                report.grade = s8guard_pal_win::posture_grade(total_score).to_string();
+            }
+            Ok(report)
+        }
         other => Err(unexpected("SecurityPosture", &other)),
     }
 }
@@ -585,7 +668,9 @@ pub async fn rescue_usb_drive(
     }
 }
 
-/// Applies an allowlisted Windows security posture one-click fix (`v1.10.0`).
+/// Applies an allowlisted Windows security posture one-click fix (`v1.10.1`).
+/// `explorer_extensions` writes directly to the logged-in user's `HKCU` in `s8guard-ui`
+/// (P1-03 fix); machine-wide `HKLM` fixes go through `s8guard-daemon`.
 #[tauri::command]
 pub async fn apply_posture_fix(
     app: AppHandle,
@@ -600,6 +685,19 @@ pub async fn apply_posture_fix(
         return Err(UiError::InvalidInput(format!(
             "unsupported posture remediation check_id: {clean_id}"
         )));
+    }
+    #[cfg(windows)]
+    if clean_id == "explorer_extensions" {
+        let (message_zh, message_en) =
+            tokio::task::spawn_blocking(s8guard_pal_win::fix_explorer_extensions_current_user)
+                .await
+                .map_err(|err| UiError::Daemon(format!("HKCU fix task failed: {err}")))?
+                .map_err(|err| UiError::Daemon(err.to_string()))?;
+        return Ok(PostureFixOutcome {
+            check_id: clean_id,
+            message_zh,
+            message_en,
+        });
     }
     match bridge
         .request(&app, IpcRequest::ApplyPostureFix { check_id: clean_id })
@@ -618,35 +716,99 @@ pub async fn apply_posture_fix(
     }
 }
 
-/// Inspects current Windows clipboard transiently in RAM for ClickFix/malicious shell cradles (`v1.10.0`).
+/// Inspects the interactive desktop user's Windows clipboard transiently in RAM
+/// for ClickFix / malicious shell cradles (`v1.10.1`, P1-02 fix).
 #[tauri::command]
-pub async fn inspect_clipboard(
-    app: AppHandle,
-    bridge: State<'_, Bridge>,
-) -> UiResult<ClipboardInspectionResult> {
-    match bridge.request(&app, IpcRequest::InspectClipboard).await? {
-        IpcResponse::ClipboardInspection(result) => Ok(result),
-        other => Err(unexpected("ClipboardInspection", &other)),
+pub async fn inspect_clipboard() -> UiResult<ClipboardInspectionResult> {
+    #[cfg(windows)]
+    {
+        match tokio::task::spawn_blocking(s8guard_pal_win::inspect_clipboard_outcome).await {
+            Ok(s8guard_pal_win::ClipboardReadOutcome::Threat(threat)) => {
+                Ok(ClipboardInspectionResult {
+                    threat_detected: true,
+                    threat_type: Some(threat.threat_type),
+                    risk_level: threat.risk_level,
+                    reason_zh: Some(threat.reason_zh),
+                    reason_en: Some(threat.reason_en),
+                    snippet_preview: Some(threat.snippet_preview),
+                })
+            }
+            Ok(s8guard_pal_win::ClipboardReadOutcome::Clean) => Ok(ClipboardInspectionResult {
+                threat_detected: false,
+                threat_type: None,
+                risk_level: "safe".to_string(),
+                reason_zh: None,
+                reason_en: None,
+                snippet_preview: None,
+            }),
+            Ok(s8guard_pal_win::ClipboardReadOutcome::Busy) => Err(UiError::Daemon(
+                "剪貼簿正被其他程式占用，請稍後再試".to_string(),
+            )),
+            Err(err) => Err(UiError::Daemon(format!(
+                "clipboard inspection task failed: {err}"
+            ))),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(ClipboardInspectionResult {
+            threat_detected: false,
+            threat_type: None,
+            risk_level: "safe".to_string(),
+            reason_zh: None,
+            reason_en: None,
+            snippet_preview: None,
+        })
     }
 }
 
-/// Empties the Windows clipboard safely (`v1.10.0`).
+/// Empties the interactive desktop user's Windows clipboard safely (`v1.10.1`, P1-02 fix).
 #[tauri::command]
-pub async fn clear_clipboard(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<()> {
-    match bridge.request(&app, IpcRequest::ClearClipboard).await? {
-        IpcResponse::Ack => Ok(()),
-        other => Err(unexpected("Ack", &other)),
+pub async fn clear_clipboard(clip_state: State<'_, ClipboardGuardState>) -> UiResult<()> {
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(s8guard_pal_win::clear_windows_clipboard)
+            .await
+            .map_err(|err| UiError::Daemon(format!("clear clipboard task failed: {err}")))?
+            .map_err(|err| UiError::Daemon(err.to_string()))?;
+        clip_state.store_seq(s8guard_pal_win::clipboard_sequence_number());
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = clip_state;
+        Ok(())
     }
 }
 
-/// Computes SHA-256, verifies offline Authenticode signature, and scans a chosen local file (`v1.10.0`).
+/// Computes SHA-256, verifies offline Authenticode signature, and scans a chosen local file (`v1.10.1`).
+/// Verifies that the logged-in user has read access and enforces the 512 MiB cap BEFORE
+/// calling `s8guard-daemon` (P2-01 & P2-03 fix — prevents SYSTEM hash oracle & DoS).
 #[tauri::command]
 pub async fn inspect_file_authenticity(
     app: AppHandle,
     bridge: State<'_, Bridge>,
     path: String,
 ) -> UiResult<FileAuthenticityReport> {
+    const MAX_FILE_AUTH_BYTES: u64 = 512 * 1024 * 1024;
     let path = validate_local_path(&path)?;
+    let path_check = path.clone();
+    tokio::task::spawn_blocking(move || -> UiResult<()> {
+        let file = std::fs::File::open(&path_check).map_err(|err| {
+            UiError::InvalidInput(format!("目前登入使用者無權讀取此檔案或檔案不存在：{err}"))
+        })?;
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        if len > MAX_FILE_AUTH_BYTES {
+            return Err(UiError::InvalidInput(format!(
+                "檔案大小（{} MB）超過檔案真身檢驗 512 MB 安全上限，已略過以避免拖慢系統",
+                len / (1024 * 1024)
+            )));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|err| UiError::Daemon(format!("file permission pre-check failed: {err}")))??;
+
     match bridge
         .isolated_request(
             &app,
@@ -660,41 +822,65 @@ pub async fn inspect_file_authenticity(
     }
 }
 
-/// Performs a read-only dry-run scan of safe temporary and browser cache directories (`v1.10.0`).
+/// Performs a read-only dry-run scan of the current user's `%TEMP%` and browser caches
+/// directly under standard user privileges in `s8guard-ui` (`v1.10.1`, P0-01 / P1-01 fix).
 #[tauri::command]
-pub async fn scan_safe_cleanup(
-    app: AppHandle,
-    bridge: State<'_, Bridge>,
-) -> UiResult<SafeCleanupSummary> {
-    match bridge
-        .isolated_request(
-            &app,
-            IpcRequest::ScanSafeCleanup,
-            std::time::Duration::from_secs(30),
-        )
-        .await?
-    {
-        IpcResponse::SafeCleanup(summary) => Ok(summary),
-        other => Err(unexpected("SafeCleanup", &other)),
-    }
+pub async fn scan_safe_cleanup() -> UiResult<SafeCleanupSummary> {
+    run_user_safe_cleanup(false).await
 }
 
-/// Cleans regenerable temp files and browser image/code caches (never touching passwords/cookies/bookmarks, `v1.10.0`).
+/// Cleans the current user's regenerable temp files and browser image/code caches
+/// directly under standard user privileges with handle-pinned anti-reparse deletion
+/// (`v1.10.1`, P0-01 / P1-01 fix — never executes as `LocalSystem`).
 #[tauri::command]
-pub async fn run_safe_cleanup(
-    app: AppHandle,
-    bridge: State<'_, Bridge>,
-) -> UiResult<SafeCleanupSummary> {
-    match bridge
-        .isolated_request(
-            &app,
-            IpcRequest::RunSafeCleanup,
-            std::time::Duration::from_secs(60),
-        )
-        .await?
+pub async fn run_safe_cleanup() -> UiResult<SafeCleanupSummary> {
+    run_user_safe_cleanup(true).await
+}
+
+async fn run_user_safe_cleanup(execute: bool) -> UiResult<SafeCleanupSummary> {
+    let started = Instant::now();
+    #[cfg(windows)]
     {
-        IpcResponse::SafeCleanup(summary) => Ok(summary),
-        other => Err(unexpected("SafeCleanup", &other)),
+        tokio::task::spawn_blocking(move || {
+            let raw = if execute {
+                s8guard_pal_win::execute_safe_cleanup()
+            } else {
+                s8guard_pal_win::scan_safe_cleanup_targets()
+            };
+            let categories = raw
+                .categories
+                .into_iter()
+                .map(|c| SafeCleanupCategory {
+                    id: c.id,
+                    label_zh: c.label_zh,
+                    label_en: c.label_en,
+                    file_count: c.file_count,
+                    total_bytes: c.total_bytes,
+                    skipped_locked: c.skipped_locked,
+                })
+                .collect();
+            SafeCleanupSummary {
+                executed: raw.executed,
+                total_files: raw.total_files,
+                total_bytes: raw.total_bytes,
+                skipped_locked: raw.skipped_locked,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                categories,
+            }
+        })
+        .await
+        .map_err(|err| UiError::Daemon(format!("safe cleanup task failed: {err}")))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(SafeCleanupSummary {
+            executed: execute,
+            total_files: 0,
+            total_bytes: 0,
+            skipped_locked: 0,
+            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            categories: Vec::new(),
+        })
     }
 }
 

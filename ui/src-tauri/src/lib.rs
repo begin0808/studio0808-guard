@@ -23,10 +23,10 @@ pub mod validation;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tauri::WindowEvent;
+use tauri::{Emitter, WindowEvent};
 
 use crate::bridge::Bridge;
-use crate::commands::{LauncherState, PendingScanState};
+use crate::commands::{ClipboardGuardState, LauncherState, PendingScanState};
 use crate::daemon_launcher::LAUNCH_READY_TIMEOUT;
 use crate::ipc_client::DEFAULT_IPC_ENDPOINT;
 use crate::single_instance::{acquire_or_focus_existing, extract_cli_scan_path, AcquireOutcome};
@@ -53,12 +53,15 @@ pub fn run() -> ExitCode {
     let launcher = LauncherState::default();
     let autostart_launcher = launcher.clone();
     let pending_scan = PendingScanState::with_initial(initial_scan_path);
+    let clipboard_guard = ClipboardGuardState::new();
+    let monitor_clipboard_guard = clipboard_guard.clone();
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(bridge)
         .manage(launcher)
         .manage(pending_scan)
+        .manage(clipboard_guard)
         .invoke_handler(tauri::generate_handler![
             commands::connection_state,
             commands::get_status,
@@ -115,6 +118,10 @@ pub fn run() -> ExitCode {
             // Service isn't already listening (e.g. portable/dev runs or
             // after manual service stop) so users never have to click
             // "start background service" on every launch.
+            let clipboard_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                run_user_clipboard_monitor(clipboard_handle, monitor_clipboard_guard).await;
+            });
             tauri::async_runtime::spawn(async move {
                 ensure_daemon_running(handle, autostart_bridge, autostart_launcher).await;
             });
@@ -138,6 +145,51 @@ pub fn run() -> ExitCode {
             eprintln!("s8guard-ui failed to start: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Runs a lightweight interactive-session clipboard ClickFix guard inside `s8guard-ui`
+/// (`v1.10.1`, P1-02 fix — inspects the real desktop user's `WinSta0` clipboard instead of
+/// Session 0, and retries cleanly if another app momentarily holds `OpenClipboard`).
+async fn run_user_clipboard_monitor(app: tauri::AppHandle, state: ClipboardGuardState) {
+    #[cfg(windows)]
+    {
+        let mut ticker = tokio::time::interval(Duration::from_secs(3));
+        ticker.tick().await;
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+        loop {
+            ticker.tick().await;
+            if !state.is_enabled() {
+                continue;
+            }
+            let seq = s8guard_pal_win::clipboard_sequence_number();
+            if seq == 0 || seq == state.last_seq() {
+                continue;
+            }
+            let outcome =
+                tokio::task::spawn_blocking(s8guard_pal_win::inspect_clipboard_outcome).await;
+            match outcome {
+                Ok(s8guard_pal_win::ClipboardReadOutcome::Busy) | Err(_) => {}
+                Ok(s8guard_pal_win::ClipboardReadOutcome::Clean) => {
+                    state.store_seq(seq);
+                }
+                Ok(s8guard_pal_win::ClipboardReadOutcome::Threat(threat)) => {
+                    state.store_seq(seq);
+                    let ev = s8guard_types::IpcEvent::ShieldAlert {
+                        shield_type: "clipboard_clickfix".to_string(),
+                        path: std::path::PathBuf::from(threat.threat_type),
+                        pid: None,
+                        action_taken: format!("{} ({})", threat.reason_zh, threat.snippet_preview),
+                    };
+                    let _ = app.emit(bridge::EVENT_DAEMON, &ev);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, state);
     }
 }
 

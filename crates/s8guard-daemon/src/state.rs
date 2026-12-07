@@ -29,7 +29,7 @@ use s8guard_types::{
     UsbRescueSummary, MAX_EXCLUDED_PATHS,
 };
 use s8guard_updater::{SignatureUpdater, UpdateOptions, VerifyingKey};
-use tokio::sync::{broadcast, Mutex as AsyncMutex};
+use tokio::sync::{broadcast, Mutex as AsyncMutex, Semaphore};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -189,6 +189,7 @@ pub struct DaemonState {
     last_scheduled_scan_at: Arc<RwLock<Option<DateTime<Utc>>>>,
     c2_blocklist: Arc<RwLock<C2BlocklistCache>>,
     last_clipboard_seq: Arc<AtomicU32>,
+    file_auth_sem: Arc<Semaphore>,
 }
 
 impl DaemonState {
@@ -353,6 +354,7 @@ impl DaemonState {
             last_scheduled_scan_at: Arc::new(RwLock::new(initial_last_sched)),
             c2_blocklist: Arc::new(RwLock::new(initial_c2)),
             last_clipboard_seq: Arc::new(AtomicU32::new(initial_clipboard_seq())),
+            file_auth_sem: Arc::new(Semaphore::new(1)),
         }))
     }
 
@@ -2239,12 +2241,16 @@ impl DaemonState {
         }
     }
 
-    /// Lightweight live ClickFix clipboard guard tick (`v1.10.0`).
-    /// Only inspects clipboard text transiently in RAM when `GetClipboardSequenceNumber()`
-    /// actually advances, never storing or logging normal clipboard data.
+    /// Lightweight live ClickFix clipboard guard tick (`v1.10.1`).
+    /// Skipped in Session 0 (`LocalSystem` service mode), where `s8guard-ui` runs the
+    /// interactive desktop clipboard watcher instead (P1-02 fix).
+    /// Only advances `last_clipboard_seq` when `OpenClipboard` succeeds (P3-03 fix).
     pub async fn check_clipboard_guard(self: &Arc<Self>) {
         #[cfg(windows)]
         {
+            if is_system_service_context() {
+                return;
+            }
             let enabled = self
                 .current_config()
                 .map(|c| c.clipboard_guard_enabled)
@@ -2253,26 +2259,33 @@ impl DaemonState {
                 return;
             }
             let seq = s8guard_pal_win::clipboard_sequence_number();
-            let prev = self.last_clipboard_seq.swap(seq, Ordering::AcqRel);
+            let prev = self.last_clipboard_seq.load(Ordering::Acquire);
             if seq == 0 || seq == prev {
                 return;
             }
-            let found = tokio::task::spawn_blocking(s8guard_pal_win::inspect_clipboard_for_threats)
-                .await
-                .ok()
-                .flatten();
-            if let Some(threat) = found {
-                warn!(
-                    threat_type = %threat.threat_type,
-                    risk = %threat.risk_level,
-                    "clipboard guard detected suspicious ClickFix/shell cradle command"
-                );
-                self.publish_event(IpcEvent::ShieldAlert {
-                    shield_type: "clipboard_clickfix".to_string(),
-                    path: PathBuf::from(threat.threat_type),
-                    pid: None,
-                    action_taken: format!("{} ({})", threat.reason_zh, threat.snippet_preview),
-                });
+            let outcome =
+                tokio::task::spawn_blocking(s8guard_pal_win::inspect_clipboard_outcome).await;
+            match outcome {
+                Ok(s8guard_pal_win::ClipboardReadOutcome::Busy) | Err(_) => {
+                    // Leave `last_clipboard_seq` unchanged so the next tick retries cleanly.
+                }
+                Ok(s8guard_pal_win::ClipboardReadOutcome::Clean) => {
+                    self.last_clipboard_seq.store(seq, Ordering::Release);
+                }
+                Ok(s8guard_pal_win::ClipboardReadOutcome::Threat(threat)) => {
+                    self.last_clipboard_seq.store(seq, Ordering::Release);
+                    warn!(
+                        threat_type = %threat.threat_type,
+                        risk = %threat.risk_level,
+                        "clipboard guard detected suspicious ClickFix/shell cradle command"
+                    );
+                    self.publish_event(IpcEvent::ShieldAlert {
+                        shield_type: "clipboard_clickfix".to_string(),
+                        path: PathBuf::from(threat.threat_type),
+                        pid: None,
+                        action_taken: format!("{} ({})", threat.reason_zh, threat.snippet_preview),
+                    });
+                }
             }
         }
     }
@@ -2301,7 +2314,11 @@ impl DaemonState {
             let started = Instant::now();
             let res = tokio::task::spawn_blocking(move || {
                 let raw = s8guard_pal_win::rescue_removable_usb_drive(&drive_root)?;
+                let detected_lures =
+                    u32::try_from(raw.suspicious_lure_paths.len()).unwrap_or(u32::MAX);
                 let mut quarantined_lures: u32 = 0;
+                let mut failed_lures: u32 = 0;
+                let mut failed_lure_paths: Vec<String> = Vec::new();
                 for lure_path in &raw.suspicious_lure_paths {
                     match vault.quarantine_file(
                         pal.as_ref(),
@@ -2313,6 +2330,10 @@ impl DaemonState {
                             quarantined_lures = quarantined_lures.saturating_add(1);
                         }
                         Err(err) => {
+                            failed_lures = failed_lures.saturating_add(1);
+                            if failed_lure_paths.len() < 16 {
+                                failed_lure_paths.push(lure_path.display().to_string());
+                            }
                             warn!(
                                 path = %lure_path.display(),
                                 error = %err,
@@ -2326,6 +2347,9 @@ impl DaemonState {
                     unhidden_folders: raw.unhidden_folders,
                     unhidden_files: raw.unhidden_files,
                     quarantined_lures,
+                    detected_lures,
+                    failed_lures,
+                    failed_lure_paths,
                     skipped_system: raw.skipped_system,
                     duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                     rescued_names: raw.rescued_names,
@@ -2364,6 +2388,11 @@ impl DaemonState {
     async fn execute_apply_posture_fix(self: &Arc<Self>, check_id: String) -> IpcResponse {
         #[cfg(windows)]
         {
+            if check_id == "explorer_extensions" && is_system_service_context() {
+                return IpcResponse::Error {
+                    message: "檔案總管顯示副檔名屬於個別使用者設定，必須由桌面應用程式（s8guard-ui）直接執行".to_string(),
+                };
+            }
             let id_bg = check_id.clone();
             let res = tokio::task::spawn_blocking(move || {
                 s8guard_pal_win::apply_posture_remediation(&id_bg)
@@ -2399,6 +2428,11 @@ impl DaemonState {
     async fn execute_inspect_clipboard(self: &Arc<Self>) -> IpcResponse {
         #[cfg(windows)]
         {
+            if is_system_service_context() {
+                return IpcResponse::Error {
+                    message: "剪貼簿檢驗需於互動式桌面工作階段執行，請透過 Studio0808 Guard 桌面應用程式操作".to_string(),
+                };
+            }
             match tokio::task::spawn_blocking(s8guard_pal_win::inspect_clipboard_for_threats).await
             {
                 Ok(Some(threat)) => IpcResponse::ClipboardInspection(ClipboardInspectionResult {
@@ -2438,6 +2472,11 @@ impl DaemonState {
     async fn execute_clear_clipboard(self: &Arc<Self>) -> IpcResponse {
         #[cfg(windows)]
         {
+            if is_system_service_context() {
+                return IpcResponse::Error {
+                    message: "清空剪貼簿需於互動式桌面工作階段執行，請透過 Studio0808 Guard 桌面應用程式操作".to_string(),
+                };
+            }
             match tokio::task::spawn_blocking(s8guard_pal_win::clear_windows_clipboard).await {
                 Ok(Ok(())) => {
                     let seq = s8guard_pal_win::clipboard_sequence_number();
@@ -2459,6 +2498,13 @@ impl DaemonState {
     }
 
     async fn execute_inspect_file_authenticity(self: &Arc<Self>, path: PathBuf) -> IpcResponse {
+        const MAX_FILE_AUTH_BYTES: u64 = 512 * 1024 * 1024;
+        let Ok(_permit) = self.file_auth_sem.try_acquire() else {
+            return IpcResponse::Error {
+                message: "已有另一個檔案真身檢驗正在執行，請稍候片刻再試".to_string(),
+            };
+        };
+
         let pal = Arc::clone(&self.pal);
         let engine = Arc::clone(&self.scan_engine);
         let started = Instant::now();
@@ -2466,6 +2512,13 @@ impl DaemonState {
         let res =
             tokio::task::spawn_blocking(move || -> Result<FileAuthenticityReport, S8Error> {
                 let mut file = pal.open_safe_readonly(&path)?;
+                let meta_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+                if meta_len > MAX_FILE_AUTH_BYTES {
+                    return Err(S8Error::InvalidConfig(format!(
+                        "檔案大小超過檔案真身檢驗上限（512 MB），已略過雜湊計算以免拖慢系統 I/O（實際 {} MB）",
+                        meta_len / (1024 * 1024)
+                    )));
+                }
                 let (digest, size_bytes) = hash_reader_counted(&mut file)?;
                 drop(file);
 
@@ -2480,7 +2533,7 @@ impl DaemonState {
                     Ok(SignatureTrust::InvalidOrRevoked { reason }) => {
                         ("invalid".to_string(), Some(reason))
                     }
-                    Err(_) => ("unsigned".to_string(), None),
+                    Err(err) => ("unknown".to_string(), Some(err.to_string())),
                 };
 
                 let scan_report = engine.scan_file(&path);
@@ -2517,6 +2570,11 @@ impl DaemonState {
         let started = Instant::now();
         #[cfg(windows)]
         {
+            if is_system_service_context() {
+                return IpcResponse::Error {
+                    message: "基於安全考量，安全空間清理禁止由系統服務（SYSTEM）執行；請使用 Studio0808 Guard 桌面應用程式以目前使用者權限執行".to_string(),
+                };
+            }
             let res = tokio::task::spawn_blocking(move || {
                 let raw = if execute {
                     s8guard_pal_win::execute_safe_cleanup()
@@ -3049,19 +3107,32 @@ pub(crate) fn is_scheduled_scan_due(
         return false;
     }
     let interval = i64::from(cfg.scheduled_scan_interval_days.max(1));
-    let in_hour = now_local.hour() == u32::from(cfg.scheduled_scan_hour);
+    let target_hour = u32::from(cfg.scheduled_scan_hour);
+    let at_or_past_hour = now_local.hour() >= target_hour;
     match last_run_local {
-        None => in_hour,
+        None => at_or_past_hour,
         Some(prev) => {
             let elapsed_days = (now_local.date_naive() - prev.date_naive()).num_days();
-            if in_hour && elapsed_days >= interval {
+            if elapsed_days > interval {
                 true
             } else {
-                // Overdue catch-up: missed the scheduled day/hour (e.g. PC was off overnight).
-                elapsed_days > interval
+                elapsed_days >= interval && at_or_past_hour
             }
         }
     }
+}
+
+/// Detects whether this process is executing under `LocalSystem` / Session 0 where
+/// `%TEMP%` or `%LOCALAPPDATA%` resolves to system-shared or `systemprofile` folders.
+#[cfg(windows)]
+fn is_system_service_context() -> bool {
+    let temp_is_sys = std::env::var("TEMP")
+        .map(|v| s8guard_pal_win::is_forbidden_system_cleanup_root(std::path::Path::new(v.trim())))
+        .unwrap_or(false);
+    let local_is_sys = std::env::var("LOCALAPPDATA")
+        .map(|v| s8guard_pal_win::is_forbidden_system_cleanup_root(std::path::Path::new(v.trim())))
+        .unwrap_or(false);
+    temp_is_sys || local_is_sys
 }
 
 #[cfg(windows)]
@@ -3297,14 +3368,21 @@ mod scheduled_scan_tests {
         ));
 
         cfg.scheduled_scan_enabled = true;
+        // Before scheduled hour (02:00 < 03:00): does not fire yet.
         assert!(!is_scheduled_scan_due(
             &cfg,
-            local_dt(2026, 5, 1, 4, 0),
+            local_dt(2026, 5, 1, 2, 30),
+            None
+        ));
+        // At scheduled hour (03:00) or catch-up later same day (04:00): fires.
+        assert!(is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 1, 3, 0),
             None
         ));
         assert!(is_scheduled_scan_due(
             &cfg,
-            local_dt(2026, 5, 1, 3, 0),
+            local_dt(2026, 5, 1, 4, 0),
             None
         ));
 
@@ -3363,16 +3441,22 @@ mod scheduled_scan_tests {
             ..AppConfig::default()
         };
         let run1 = local_dt(2026, 5, 1, 3, 0);
-        // Day 8 at 14:00 (wrong hour, exactly interval = 7) waits until overdue > 7
+        // Day 8 at 02:00 (before scheduled hour 03:00, elapsed_days == 7): waits until 03:00.
         assert!(!is_scheduled_scan_due(
+            &cfg,
+            local_dt(2026, 5, 8, 2, 0),
+            Some(run1)
+        ));
+        // Day 8 at 14:00 (past scheduled hour 03:00 on due day): catches up same day!
+        assert!(is_scheduled_scan_due(
             &cfg,
             local_dt(2026, 5, 8, 14, 0),
             Some(run1)
         ));
-        // Day 9 at 14:00 (elapsed_days = 8 > 7): PC missed day 8 03:00 -> fires catch-up!
+        // Day 9 at 01:00 (elapsed_days = 8 > 7): overdue -> catches up immediately!
         assert!(is_scheduled_scan_due(
             &cfg,
-            local_dt(2026, 5, 9, 14, 0),
+            local_dt(2026, 5, 9, 1, 0),
             Some(run1)
         ));
     }

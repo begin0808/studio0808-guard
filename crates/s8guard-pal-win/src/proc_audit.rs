@@ -244,10 +244,13 @@ pub fn audit_process_masquerading() -> RawProcessAuditSummary {
                             cached_signature_trust(&platform, &mut sig_cache, &id.image_path);
                         let is_ms_signed =
                             matches!(trust, Some(SignatureTrust::TrustedOsVendor { .. }));
+                        let is_valid_third_party =
+                            matches!(trust, Some(SignatureTrust::TrustedThirdParty { .. }));
                         if !is_ms_signed {
                             let in_high_risk_dir = is_high_risk_drop_dir(&id.image_path);
                             let signer = format_signer_status(trust.as_ref());
-                            let risk_level = if in_high_risk_dir {
+                            // Do not escalate validly signed third-party software to `malicious` (P3-06).
+                            let risk_level = if in_high_risk_dir && !is_valid_third_party {
                                 "malicious"
                             } else {
                                 "suspicious"

@@ -41,11 +41,17 @@ pub const DEFAULT_WINDOWS_HOSTS_CONTENT: &str = "\
 #\t::1             localhost\r\n";
 
 /// Security, AV, threat-intel, and OS update domains that malware commonly sinkholes.
+/// Deliberately excludes broad `microsoft.com` / `github.com` roots so privacy telemetry
+/// blocklists (`vortex.data.microsoft.com`, `watson.telemetry.microsoft.com`) and manual
+/// GitHub mirror entries do not produce false `malicious` alarms (P2-08 fix).
 const SECURITY_PROTECTED_DOMAINS: &[&str] = &[
-    "microsoft.com",
     "windowsupdate.com",
+    "windowsupdate.microsoft.com",
     "update.microsoft.com",
     "wdcp.microsoft.com",
+    "definitionupdates.microsoft.com",
+    "defender.microsoft.com",
+    "security.microsoft.com",
     "virustotal.com",
     "malwarebytes.com",
     "kaspersky.com",
@@ -59,8 +65,6 @@ const SECURITY_PROTECTED_DOMAINS: &[&str] = &[
     "sophos.com",
     "crowdstrike.com",
     "abuse.ch",
-    "github.com",
-    "githubusercontent.com",
     "studio0808",
     "begin0808.github.io",
 ];
@@ -307,7 +311,7 @@ fn assess_hosts_mapping(
     };
     let is_public_external = match ip {
         IpAddr::V4(v4) => !is_non_public_ipv4(v4),
-        IpAddr::V6(v6) => !v6.is_loopback() && !v6.is_unspecified(),
+        IpAddr::V6(v6) => is_public_external_ipv6(v6),
     };
 
     // 1. Target IP matches C2 threat-intel blocklist (Feodo Tracker / ThreatFox).
@@ -381,6 +385,21 @@ fn assess_hosts_mapping(
     }
 
     ("safe", None, None)
+}
+
+fn is_public_external_ipv6(v6: std::net::Ipv6Addr) -> bool {
+    if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+        return false;
+    }
+    let segs = v6.segments();
+    // Exclude ULA (`fc00::/7`) and link-local (`fe80::/10`) private LAN addresses (P3-07 fix).
+    if (segs[0] & 0xfe00) == 0xfc00 || (segs[0] & 0xffc0) == 0xfe80 {
+        return false;
+    }
+    if let Some(mapped_v4) = v6.to_ipv4_mapped() {
+        return !is_non_public_ipv4(mapped_v4);
+    }
+    true
 }
 
 fn matches_domain_list(host: &str, patterns: &[&str]) -> bool {
@@ -560,6 +579,24 @@ mod tests {
         assert_eq!(find("some-random-site.org").risk_level, "suspicious");
         assert_eq!(find("localhost").risk_level, "safe");
         assert_eq!(find("devbox.local").risk_level, "safe");
+    }
+
+    #[test]
+    fn does_not_false_positive_on_telemetry_sinkholes_github_or_ipv6_ula() {
+        let sample = "\
+0.0.0.0 vortex.data.microsoft.com
+0.0.0.0 watson.telemetry.microsoft.com
+140.82.112.3 github.com
+fd00::10 nas.example.com
+fe80::1 router.local
+";
+        let entries = parse_and_assess_hosts(sample, &HashSet::new(), &HashSet::new());
+        let find = |host: &str| entries.iter().find(|e| e.hostname == host).expect("entry");
+        assert_eq!(find("vortex.data.microsoft.com").risk_level, "safe");
+        assert_eq!(find("watson.telemetry.microsoft.com").risk_level, "safe");
+        assert_eq!(find("github.com").risk_level, "suspicious");
+        assert_eq!(find("nas.example.com").risk_level, "safe");
+        assert_eq!(find("router.local").risk_level, "safe");
     }
 
     #[test]

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)
+)]
 
 //! Privacy-preserving SHA-256 cloud reputation lookup client with
 //! `offline_mode` hard short-circuit for Studio0808 Guard (FC-11).

@@ -245,6 +245,78 @@ pub(crate) fn safe_extract_and_delete(target_path: &Path) -> Result<Vec<u8>, S8E
     Ok(bytes)
 }
 
+/// Handle-pinned, anti-reparse deletion of a single regular file or empty
+/// directory strictly located beneath `expected_root` (`v1.10.1`, P0-01 fix).
+///
+/// Opens the target with `FILE_FLAG_OPEN_REPARSE_POINT` (without `FILE_SHARE_DELETE`),
+/// rejects any reparse point on the handle, verifies via `GetFinalPathNameByHandleW`
+/// that the resolved path matches `target_path` AND stays strictly beneath `expected_root`,
+/// and finally deletes through that exact handle using `FileDispositionInfoEx`.
+pub(crate) fn safe_delete_by_handle(
+    target_path: &Path,
+    expected_root: &Path,
+    expect_dir: bool,
+) -> Result<(), S8Error> {
+    let abs = absolute_path(target_path)?;
+    let root_abs = absolute_path(expected_root)?;
+    ensure_no_reparse_components(&abs)?;
+
+    let flags = if expect_dir {
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS
+    } else {
+        FILE_FLAG_OPEN_REPARSE_POINT
+    };
+    let handle = create_file(
+        &WidePath::verbatim(&abs)?,
+        DELETE | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+        flags,
+    )
+    .map_err(|err| map_open_error(err, &abs, target_path))?;
+
+    let info = handle_information(&handle)?;
+    if is_reparse(info.dwFileAttributes) {
+        return Err(blocked(target_path));
+    }
+    if is_directory(info.dwFileAttributes) != expect_dir {
+        return Err(S8Error::Platform(format!(
+            "target type mismatch during handle deletion: {}",
+            target_path.display()
+        )));
+    }
+    if !expect_dir && info.nNumberOfLinks > 1 {
+        return Err(S8Error::Platform(format!(
+            "refusing to delete multiply hard-linked file: {}",
+            target_path.display()
+        )));
+    }
+
+    // Pin final path against both the requested path and the allowed root directory.
+    verify_handle_path(&handle, &abs, target_path)?;
+    let actual_norm = normalize_for_compare(&final_path(&handle)?);
+    let root_handle = create_file(
+        &WidePath::verbatim(&root_abs)?,
+        FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+    )
+    .map_err(|err| map_open_error(err, &root_abs, expected_root))?;
+    let root_norm = normalize_for_compare(&final_path(&root_handle)?);
+    let mut prefix = root_norm;
+    if prefix.last().copied() != Some(u16::from(b'\\')) {
+        prefix.push(u16::from(b'\\'));
+    }
+    if actual_norm.len() <= prefix.len() || !actual_norm.starts_with(&prefix) {
+        return Err(blocked(target_path));
+    }
+
+    mark_delete_on_close(&handle)?;
+    drop(handle);
+    Ok(())
+}
+
 /// A newly created file that is deleted again (through its handle) unless
 /// [`PendingCreate::commit`] is reached.
 struct PendingCreate {

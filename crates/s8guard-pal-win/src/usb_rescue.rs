@@ -54,7 +54,8 @@ const WORM_LNK_MARKERS: &[&str] = &[
     "rundll32",
     "regsvr32",
     "/c start",
-    "explorer.exe",
+    " -enc",
+    "-windowstyle",
 ];
 
 /// Outcome of rescuing hidden folders/files on a removable USB drive.
@@ -273,5 +274,22 @@ mod tests {
             attrs_after & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM),
             0
         );
+    }
+
+    #[test]
+    fn rescues_traditional_chinese_hidden_folders_cleanly() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let zh_folder = dir.path().join("教學投影片");
+        std::fs::create_dir(&zh_folder).expect("create zh folder");
+        let wide = WidePath::from_os_str(zh_folder.as_os_str()).expect("wide");
+        // SAFETY: Test-only attribute setup inside isolated temp directory.
+        let ok = unsafe {
+            SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)
+        };
+        assert_ne!(ok, 0);
+
+        let report = rescue_directory_root_inner(dir.path()).expect("rescue");
+        assert_eq!(report.unhidden_folders, 1);
+        assert!(report.rescued_names.contains(&"教學投影片".to_string()));
     }
 }
