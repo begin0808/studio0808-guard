@@ -75,6 +75,15 @@
 
 ---
 
+## 作者與維護者
+
+- **李佳恩老師**（服務於國立南大附中）
+- **個人程式作品網站**：https://begin0808.github.io/studio0808/
+- **個人 GitHub**：https://github.com/begin0808/
+- **交流與提問**：https://github.com/begin0808/studio0808-guard/discussions
+
+---
+
 ## 授權
 
 Studio0808 Guard 採用 **[Mozilla Public License 2.0](LICENSE)** 開源授權。威脅情報彙整自 [abuse.ch](https://abuse.ch) MalwareBazaar 與 ThreatFox（依其公開服務條款使用）。

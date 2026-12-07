@@ -813,6 +813,61 @@
       white-space: nowrap;
     }
 
+    /* Author Card */
+    .author-card {
+      background: var(--surface);
+      border: 1px solid var(--border-stone);
+      border-radius: 22px;
+      padding: 20px 24px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .author-info { min-width: 240px; flex: 1; }
+    .author-kicker {
+      font-size: 0.76rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: var(--forest-deep);
+      margin-bottom: 4px;
+    }
+    .author-name {
+      margin: 0;
+      font-size: 1.08rem;
+      font-weight: 800;
+      color: var(--ink);
+    }
+    .author-bio {
+      margin: 4px 0 0;
+      font-size: 0.86rem;
+      color: var(--ink-muted);
+      line-height: 1.65;
+    }
+    .author-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .author-links a {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      color: var(--forest-deep);
+      background: var(--surface-stone);
+      border: 1px solid var(--border-moss);
+      padding: 7px 14px;
+      min-height: 38px;
+      border-radius: 13px;
+      font-size: 0.83rem;
+      font-weight: 700;
+      transition: background-color var(--t-fast), color var(--t-fast);
+    }
+    .author-links a:hover { background: var(--forest); color: #FFFFFF; border-color: var(--forest); }
+
     /* Responsive Breakpoints */
     @media (max-width: 900px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1359,6 +1414,27 @@
         </div>
       </div>
     </section>
+
+    <section id="author" class="section container" style="padding-top:0;padding-bottom:32px;">
+      <div class="author-card">
+        <div class="author-info">
+          <div class="author-kicker" data-i18n="authorKicker">作者與維護者</div>
+          <h3 class="author-name" data-i18n="authorName">李佳恩老師 · 服務於國立南大附中</h3>
+          <p class="author-bio" data-i18n="authorBio">Studio0808 Guard 為個人長期維護之開源資安專案，堅持永久免費、零廣告與程式碼全公開。歡迎透過個人作品網站或 GitHub 社群討論區交流回饋。</p>
+        </div>
+        <div class="author-links">
+          <a href="https://begin0808.github.io/studio0808/" target="_blank" rel="noopener">
+            <span data-i18n="authorSite">個人程式作品網站</span>
+          </a>
+          <a href="https://github.com/begin0808/" target="_blank" rel="noopener">
+            <span data-i18n="authorGithub">個人 GitHub</span>
+          </a>
+          <a href="https://github.com/begin0808/studio0808-guard/discussions" target="_blank" rel="noopener">
+            <span data-i18n="authorDiscuss">社群討論區</span>
+          </a>
+        </div>
+      </div>
+    </section>
   </main>
 
   <div class="wave-divider" aria-hidden="true">
@@ -1474,6 +1550,12 @@
         feedSig: "Detached Signature (.sig)",
         feedOffline: "Offline Signature Bundles",
         feedDeploy: "Deployment Guide",
+        authorKicker: "Author & Maintainer",
+        authorName: "Jia-En Li · Educator at Affiliated Senior High School of National University of Tainan",
+        authorBio: "Studio0808 Guard is an actively maintained, free, ad-free open-source security project. Visit the personal portfolio or join GitHub Discussions for feedback and questions.",
+        authorSite: "Portfolio Website",
+        authorGithub: "GitHub Profile",
+        authorDiscuss: "Community Discussions",
         footCopy: "Studio0808 Guard · Licensed under MPL-2.0 · Built with Rust",
         footReleases: "Releases",
         footDiscussions: "Discussions",

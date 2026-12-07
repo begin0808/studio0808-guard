@@ -75,6 +75,15 @@
 
 ---
 
+## Author & Maintainer
+
+- **Jia-En Li** (Educator at Affiliated Senior High School of National University of Tainan, Taiwan)
+- **Portfolio Website**: https://begin0808.github.io/studio0808/
+- **GitHub Profile**: https://github.com/begin0808/
+- **Community Discussions**: https://github.com/begin0808/studio0808-guard/discussions
+
+---
+
 ## License
 
 Studio0808 Guard is open-source software licensed under the **[Mozilla Public License 2.0](LICENSE)**. Threat intelligence feeds are aggregated from [abuse.ch](https://abuse.ch) MalwareBazaar and ThreatFox under their public terms of service.
