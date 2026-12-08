@@ -30,11 +30,19 @@ use crate::commands::{ClipboardGuardState, LauncherState, PendingScanState};
 use crate::daemon_launcher::LAUNCH_READY_TIMEOUT;
 use crate::ipc_client::DEFAULT_IPC_ENDPOINT;
 use crate::single_instance::{
-    acquire_or_focus_existing, extract_cli_scan_path, has_minimized_flag, AcquireOutcome,
+    acquire_or_focus_existing, extract_cli_admin_action, extract_cli_scan_path, has_minimized_flag,
+    AcquireOutcome,
 };
 
 /// Builds and runs the Tauri application.
 pub fn run() -> ExitCode {
+    // One-shot UAC-elevated admin action mode (`v1.11.0`, P3-10): runs headless
+    // over the High-Integrity Admin Named Pipe and exits without touching the
+    // standard-user UI instance or opening any window.
+    if let Some(admin_action) = extract_cli_admin_action() {
+        return run_elevated_admin_action(&admin_action);
+    }
+
     let initial_scan_path = extract_cli_scan_path();
     let start_minimized = has_minimized_flag() && initial_scan_path.is_none();
 
@@ -274,6 +282,47 @@ async fn sync_startup_config(
     {
         clipboard_guard.set_enabled(cfg.clipboard_guard_enabled);
         tray::update_dnd_enabled(cfg.dnd_fullscreen_enabled);
+    }
+}
+
+/// Executes a single allowlisted machine-wide admin IPC request over the
+/// kernel-enforced High-Integrity Admin Named Pipe (`v1.11.0`, P3-10).
+fn run_elevated_admin_action(action: &str) -> ExitCode {
+    let req = match action {
+        "reset_hosts" => s8guard_types::IpcRequest::ResetHostsFile,
+        "posture_smbv1" => s8guard_types::IpcRequest::ApplyPostureFix {
+            check_id: "smbv1".to_string(),
+        },
+        "posture_firewall" => s8guard_types::IpcRequest::ApplyPostureFix {
+            check_id: "firewall".to_string(),
+        },
+        "posture_smartscreen" => s8guard_types::IpcRequest::ApplyPostureFix {
+            check_id: "smartscreen".to_string(),
+        },
+        _ => return ExitCode::from(2),
+    };
+
+    #[cfg(windows)]
+    let endpoint = s8guard_pal_win::admin_pipe_name_for(&resolve_endpoint());
+    #[cfg(not(windows))]
+    let endpoint = resolve_endpoint();
+
+    let ok = tauri::async_runtime::block_on(async move {
+        let client = crate::ipc_client::IpcClient::connect(&endpoint, Duration::from_secs(5))
+            .await
+            .ok()?;
+        let resp = client.request(&req, Duration::from_secs(20)).await.ok()?;
+        match resp {
+            s8guard_types::IpcResponse::HostsReset { .. }
+            | s8guard_types::IpcResponse::PostureFixed { .. } => Some(()),
+            _ => None,
+        }
+    });
+
+    if ok.is_some() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

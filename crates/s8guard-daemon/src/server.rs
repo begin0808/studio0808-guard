@@ -61,8 +61,13 @@ impl RunningDaemon {
         // Bind the initial IPC listener synchronously BEFORE returning so
         // callers / integration tests can connect immediately without sleeping.
         let listener = IpcListener::bind(&endpoint)?;
+        // Bind the companion High-Integrity Admin-only Named Pipe (`v1.11.0`, P3-10).
+        // Always succeeds under Windows Service (`LocalSystem`) or elevated admin;
+        // gracefully omitted when running non-elevated in `--console` / unit tests.
+        let admin_listener = IpcListener::try_bind_admin(&endpoint);
         info!(
             endpoint = %endpoint,
+            admin_pipe_active = admin_listener.is_some(),
             data_dir = %state.paths().data_dir.display(),
             update_interval_secs = update_interval.as_secs(),
             startup_update_delay_secs = ?startup_update_delay.map(|d| d.as_secs()),
@@ -74,6 +79,7 @@ impl RunningDaemon {
         let server_state = Arc::clone(&state);
         let server_task = tokio::spawn(run_daemon_supervisor(
             listener,
+            admin_listener,
             server_state,
             shutdown_rx,
             update_interval,
@@ -130,6 +136,7 @@ impl RunningDaemon {
 
 async fn run_daemon_supervisor(
     mut listener: IpcListener,
+    mut admin_listener: Option<IpcListener>,
     state: Arc<DaemonState>,
     mut shutdown_rx: watch::Receiver<bool>,
     update_interval: Duration,
@@ -187,6 +194,22 @@ async fn run_daemon_supervisor(
                     }
                     Err(err) => {
                         warn!(error = %err, "IPC accept error; retrying after brief backoff");
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                }
+            }
+            accepted_admin = accept_optional(&mut admin_listener), if admin_listener.is_some() => {
+                match accepted_admin {
+                    Ok((stream, peer)) => {
+                        info!(client_pid = ?peer.pid, "accepted privileged admin IPC client connection");
+                        let conn_state = Arc::clone(&state);
+                        let conn_stop = client_stop_rx.clone();
+                        client_tasks.spawn(async move {
+                            handle_client_connection(stream, conn_state, peer, conn_stop).await;
+                        });
+                    }
+                    Err(err) => {
+                        warn!(error = %err, "admin IPC accept error; retrying after brief backoff");
                         tokio::time::sleep(Duration::from_millis(50)).await;
                     }
                 }
@@ -309,16 +332,38 @@ async fn run_scheduled_scan_scheduler(
     }
 }
 
+trait PipeTokenCapture {
+    fn capture_client_identity(&self, peer: &mut PeerIdentity);
+}
+
+#[cfg(windows)]
+impl PipeTokenCapture for tokio::net::windows::named_pipe::NamedPipeServer {
+    fn capture_client_identity(&self, peer: &mut PeerIdentity) {
+        if peer.client_token.is_some() {
+            return;
+        }
+        if let Ok(token) = s8guard_pal_win::capture_named_pipe_client_token(self) {
+            peer.is_elevated_admin =
+                s8guard_pal_win::token_is_elevated_admin(&token).unwrap_or(false);
+            peer.client_token = Some(Arc::new(token));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl PipeTokenCapture for tokio::net::UnixStream {
+    fn capture_client_identity(&self, _peer: &mut PeerIdentity) {}
+}
+
 async fn handle_client_connection<S>(
     stream: S,
     state: Arc<DaemonState>,
-    peer: PeerIdentity,
+    mut peer: PeerIdentity,
     mut stop_rx: watch::Receiver<bool>,
 ) where
-    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    S: AsyncRead + AsyncWrite + PipeTokenCapture + Send + Unpin + 'static,
 {
-    let (read_half, mut write_half) = tokio::io::split(stream);
-    let mut reader = BufReader::new(read_half);
+    let mut reader = BufReader::new(stream);
     let mut scratch = Vec::new();
     let mut event_rx = state.subscribe_events();
 
@@ -336,7 +381,7 @@ async fn handle_client_connection<S>(
                     Ok(event) => {
                         match event.to_ndjson_line() {
                             Ok(wire) => {
-                                if let Err(err) = write_frame(&mut write_half, &wire).await {
+                                if let Err(err) = write_frame(reader.get_mut(), &wire).await {
                                     debug!(client_pid = ?peer.pid, error = %err, "IPC client disconnected during event push");
                                     break;
                                 }
@@ -371,13 +416,17 @@ async fn handle_client_connection<S>(
                             message: IPC_PAYLOAD_LIMIT_ERROR.to_string(),
                         };
                         if let Ok(wire) = err_resp.to_ndjson_line() {
-                            let _ = write_frame(&mut write_half, &wire).await;
+                            let _ = write_frame(reader.get_mut(), &wire).await;
                         }
                         break;
                     }
                     Ok(ReadLineOutcome::Line(line)) => {
+                        // Capture the live pipe client's impersonation token on first read
+                        // (Win32 guarantees `ImpersonateNamedPipeClient` works once data is read;
+                        // closes R-05 PID-reuse race & enables P3-10 defense-in-depth).
+                        reader.get_ref().capture_client_identity(&mut peer);
                         let outcome = match IpcRequest::from_ndjson_line(&line) {
-                            Ok(req) => state.dispatch_request(req, peer).await,
+                            Ok(req) => state.dispatch_request(req, peer.clone()).await,
                             Err(err) => crate::state::DispatchOutcome {
                                 response: IpcResponse::Error {
                                     message: err.to_string(),
@@ -388,7 +437,7 @@ async fn handle_client_connection<S>(
 
                         match outcome.response.to_ndjson_line() {
                             Ok(wire) => {
-                                if let Err(err) = write_frame(&mut write_half, &wire).await {
+                                if let Err(err) = write_frame(reader.get_mut(), &wire).await {
                                     debug!(client_pid = ?peer.pid, error = %err, "IPC client disconnected before response flush");
                                     if let Some(deferred) = outcome.deferred_scan {
                                         deferred.spawn();
@@ -413,7 +462,7 @@ async fn handle_client_connection<S>(
                             message: err.to_string(),
                         };
                         if let Ok(wire) = err_resp.to_ndjson_line() {
-                            let _ = write_frame(&mut write_half, &wire).await;
+                            let _ = write_frame(reader.get_mut(), &wire).await;
                         }
                         break;
                     }
@@ -422,7 +471,16 @@ async fn handle_client_connection<S>(
         }
     }
 
-    let _ = write_half.shutdown().await;
+    let _ = reader.get_mut().shutdown().await;
+}
+
+async fn accept_optional(
+    listener: &mut Option<IpcListener>,
+) -> Result<(PlatformStream, PeerIdentity), S8Error> {
+    match listener.as_mut() {
+        Some(l) => l.accept().await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn write_frame<W>(writer: &mut W, wire: &str) -> Result<(), S8Error>
@@ -442,8 +500,14 @@ where
 // ============================================================================
 
 #[cfg(windows)]
+type PlatformStream = tokio::net::windows::named_pipe::NamedPipeServer;
+#[cfg(not(windows))]
+type PlatformStream = tokio::net::UnixStream;
+
+#[cfg(windows)]
 struct IpcListener {
     endpoint: String,
+    is_admin: bool,
     next_server: tokio::net::windows::named_pipe::NamedPipeServer,
 }
 
@@ -453,8 +517,28 @@ impl IpcListener {
         let server = s8guard_pal_win::create_secure_named_pipe_server(endpoint, true)?;
         Ok(Self {
             endpoint: endpoint.to_string(),
+            is_admin: false,
             next_server: server,
         })
+    }
+
+    fn try_bind_admin(standard_endpoint: &str) -> Option<Self> {
+        let admin_ep = s8guard_pal_win::admin_pipe_name_for(standard_endpoint);
+        match s8guard_pal_win::create_secure_admin_named_pipe_server(&admin_ep, true) {
+            Ok(server) => Some(Self {
+                endpoint: admin_ep,
+                is_admin: true,
+                next_server: server,
+            }),
+            Err(err) => {
+                debug!(
+                    admin_endpoint = %admin_ep,
+                    error = %err,
+                    "high-integrity admin pipe not bound (expected in non-elevated console/test mode)"
+                );
+                None
+            }
+        }
     }
 
     async fn accept(
@@ -470,11 +554,23 @@ impl IpcListener {
 
         // Immediately prepare the next listening pipe instance so concurrent
         // clients never encounter a missing endpoint window.
-        let replacement = s8guard_pal_win::create_secure_named_pipe_server(&self.endpoint, false)?;
+        let replacement = if self.is_admin {
+            s8guard_pal_win::create_secure_admin_named_pipe_server(&self.endpoint, false)?
+        } else {
+            s8guard_pal_win::create_secure_named_pipe_server(&self.endpoint, false)?
+        };
         let connected = std::mem::replace(&mut self.next_server, replacement);
 
         let pid = s8guard_pal_win::named_pipe_client_pid(&connected).ok();
-        Ok((connected, PeerIdentity { pid }))
+        Ok((
+            connected,
+            PeerIdentity {
+                pid,
+                is_admin_pipe: self.is_admin,
+                is_elevated_admin: false,
+                client_token: None,
+            },
+        ))
     }
 }
 
@@ -501,13 +597,24 @@ impl IpcListener {
         })
     }
 
+    fn try_bind_admin(_standard_endpoint: &str) -> Option<Self> {
+        None
+    }
+
     async fn accept(&mut self) -> Result<(tokio::net::UnixStream, PeerIdentity), S8Error> {
         let (stream, _addr) = self.listener.accept().await.map_err(S8Error::Io)?;
         let pid = stream
             .peer_cred()
             .ok()
             .and_then(|cred| cred.pid().and_then(|p| u32::try_from(p).ok()));
-        Ok((stream, PeerIdentity { pid }))
+        Ok((
+            stream,
+            PeerIdentity {
+                pid,
+                is_admin_pipe: false,
+                is_elevated_admin: false,
+            },
+        ))
     }
 }
 

@@ -1403,7 +1403,7 @@ export function GuardProvider({ children }: { children: ReactNode }) {
         if (!target) return;
         const payload = {
           generatedAt: new Date().toISOString(),
-          appVersion: statusRef.current?.version ?? "1.10.2",
+          appVersion: statusRef.current?.version ?? "1.11.0",
           lang: langRef.current,
           status: statusRef.current,
           history: historyRef.current,

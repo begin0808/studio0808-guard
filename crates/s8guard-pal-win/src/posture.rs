@@ -17,7 +17,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 
 use s8guard_types::{S8Error, SecurityPostureCheck};
-use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_EXPAND_SZ,
@@ -240,7 +240,13 @@ fn read_hklm_string(subkey: &str, value_name: &str) -> Option<String> {
     )
 }
 
-fn read_hklm_multi_sz(subkey: &str, value_name: &str) -> Option<Vec<String>> {
+/// Reads a `REG_MULTI_SZ` value from HKLM (`v1.11.0`, R-07).
+/// Returns:
+/// - `Ok(None)` when the key or value does not exist (`ERROR_FILE_NOT_FOUND`),
+/// - `Ok(Some(entries))` on valid parse,
+/// - `Err(_)` if the value exists but is oversized, wrong type, or unreadable so callers
+///   fail closed instead of silently skipping `LanmanWorkstation\DependOnService`.
+fn read_hklm_multi_sz(subkey: &str, value_name: &str) -> Result<Option<Vec<String>>, S8Error> {
     let wide_sub = encode_wide_null(subkey);
     let mut hkey: HKEY = std::ptr::null_mut();
     // SAFETY: read-only open of HKLM subkey wrapped in RAII `RegKeyGuard`.
@@ -253,8 +259,13 @@ fn read_hklm_multi_sz(subkey: &str, value_name: &str) -> Option<Vec<String>> {
             &mut hkey,
         )
     };
+    if status == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
     if status != ERROR_SUCCESS || hkey.is_null() {
-        return None;
+        return Err(S8Error::Platform(format!(
+            "無法讀取服務相依登錄檔（Win32 錯誤碼 {status}）"
+        )));
     }
     let guard = RegKeyGuard(hkey);
 
@@ -272,8 +283,13 @@ fn read_hklm_multi_sz(subkey: &str, value_name: &str) -> Option<Vec<String>> {
             &mut needed,
         )
     };
+    if probe == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
     if probe != ERROR_SUCCESS || val_type != REG_MULTI_SZ || needed == 0 || needed > 64 * 1024 {
-        return None;
+        return Err(S8Error::Platform(format!(
+            "服務相依設定格式異常或超出預期長度（status={probe}, type={val_type}, len={needed}），為安全起見已中止停用 mrxsmb10"
+        )));
     }
 
     let mut buf = vec![0u8; needed as usize];
@@ -290,10 +306,16 @@ fn read_hklm_multi_sz(subkey: &str, value_name: &str) -> Option<Vec<String>> {
         )
     };
     if q != ERROR_SUCCESS || val_type != REG_MULTI_SZ {
-        return None;
+        return Err(S8Error::Platform(format!(
+            "讀取服務相依設定失敗（Win32 錯誤碼 {q}），為安全起見已中止停用 mrxsmb10"
+        )));
     }
-    let slice = buf.get(..(len as usize))?;
-    Some(parse_multi_sz_bytes(slice))
+    let Some(slice) = buf.get(..(len as usize)) else {
+        return Err(S8Error::Platform(
+            "服務相依設定回傳長度異常，已中止修改".to_string(),
+        ));
+    };
+    Ok(Some(parse_multi_sz_bytes(slice)))
 }
 
 fn write_hklm_multi_sz(subkey: &str, value_name: &str, entries: &[String]) -> Result<(), S8Error> {
@@ -358,11 +380,11 @@ fn parse_multi_sz_bytes(bytes: &[u8]) -> Vec<String> {
     let mut current = Vec::new();
     for unit in utf16 {
         if unit == 0 {
-            if current.is_empty() {
-                break;
+            if !current.is_empty() {
+                entries.push(OsString::from_wide(&current).to_string_lossy().into_owned());
+                current.clear();
             }
-            entries.push(OsString::from_wide(&current).to_string_lossy().into_owned());
-            current.clear();
+            // Skip stray empty strings instead of truncating remaining entries (R-07).
         } else {
             current.push(unit);
         }
@@ -471,7 +493,8 @@ pub fn apply_posture_remediation(check_id: &str) -> Result<(String, String), S8E
             // never fails to start on next reboot!
             if read_hklm_dword(r"SYSTEM\CurrentControlSet\Services\mrxsmb10", "Start").is_some() {
                 const WKSTA_KEY: &str = r"SYSTEM\CurrentControlSet\Services\LanmanWorkstation";
-                if let Some(deps) = read_hklm_multi_sz(WKSTA_KEY, "DependOnService") {
+                // Fail closed if `DependOnService` exists but cannot be read/parsed (R-07).
+                if let Some(deps) = read_hklm_multi_sz(WKSTA_KEY, "DependOnService")? {
                     let (updated, changed) = remove_service_dependency(&deps, "MRxSmb10");
                     if changed {
                         write_hklm_multi_sz(WKSTA_KEY, "DependOnService", &updated)?;
@@ -616,6 +639,33 @@ fn check_smbv1() -> SecurityPostureCheck {
     // `mrxsmb10` Start: absent or 4 (Disabled) = safe; 1/2/3 = legacy SMBv1 client enabled.
     let client_start = read_hklm_dword(r"SYSTEM\CurrentControlSet\Services\mrxsmb10", "Start");
     let client_enabled = matches!(client_start, Some(1..=3));
+
+    // Also heal machines where `mrxsmb10` was disabled (`Start=4`) while `LanmanWorkstation`
+    // still lists `MRxSmb10` in `DependOnService` (e.g. upgraded from v1.10.1, R-07).
+    if client_start == Some(4) {
+        if let Ok(Some(deps)) = read_hklm_multi_sz(
+            r"SYSTEM\CurrentControlSet\Services\LanmanWorkstation",
+            "DependOnService",
+        ) {
+            let has_dangling_dep = deps
+                .iter()
+                .any(|d| d.trim().eq_ignore_ascii_case("MRxSmb10"));
+            if has_dangling_dep {
+                return SecurityPostureCheck {
+                    id: "smbv1".to_string(),
+                    status: "fail".to_string(),
+                    score: 0,
+                    max_score: 15,
+                    detail_zh: "偵測到 SMBv1 驅動（mrxsmb10）已停用，但 Workstation 服務相依清單仍殘留 MRxSmb10，可能導致重開機後網路共用失效".to_string(),
+                    detail_en: "mrxsmb10 is disabled while LanmanWorkstation still depends on MRxSmb10, which may break network shares after reboot".to_string(),
+                    remediation_zh: Some("請點選右側「一鍵修復」立即清理 LanmanWorkstation 相依設定".to_string()),
+                    remediation_en: Some("Click 'One-Click Fix' to cleanly remove MRxSmb10 from LanmanWorkstation DependOnService".to_string()),
+                    fixable: true,
+                };
+            }
+        }
+    }
+
     score_smbv1(server_smb1 != 1 && !client_enabled)
 }
 

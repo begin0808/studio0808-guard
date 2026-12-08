@@ -624,9 +624,22 @@ pub async fn audit_hosts_and_dns(
 /// Backs up the current Windows `hosts` file and restores the clean Microsoft default (`v1.9.0`).
 #[tauri::command]
 pub async fn reset_hosts_file(app: AppHandle, bridge: State<'_, Bridge>) -> UiResult<String> {
-    match bridge.request(&app, IpcRequest::ResetHostsFile).await? {
-        IpcResponse::HostsReset { backup_path } => Ok(backup_path.display().to_string()),
-        other => Err(unexpected("HostsReset", &other)),
+    match bridge.request(&app, IpcRequest::ResetHostsFile).await {
+        Ok(IpcResponse::HostsReset { backup_path }) => Ok(backup_path.display().to_string()),
+        Ok(other) => Err(unexpected("HostsReset", &other)),
+        #[cfg(windows)]
+        Err(UiError::Daemon(msg))
+            if msg.starts_with(s8guard_pal_win::ADMIN_ELEVATION_REQUIRED_PREFIX) =>
+        {
+            tokio::task::spawn_blocking(|| {
+                s8guard_pal_win::launch_elevated_self_action("reset_hosts")
+            })
+            .await
+            .map_err(|err| UiError::Daemon(format!("UAC helper task failed: {err}")))?
+            .map_err(|err| UiError::Daemon(err.to_string()))?;
+            Ok(r"C:\Windows\System32\drivers\etc\hosts.s8guard.bak".to_string())
+        }
+        Err(err) => Err(err),
     }
 }
 
@@ -701,19 +714,70 @@ pub async fn apply_posture_fix(
         });
     }
     match bridge
-        .request(&app, IpcRequest::ApplyPostureFix { check_id: clean_id })
-        .await?
+        .request(
+            &app,
+            IpcRequest::ApplyPostureFix {
+                check_id: clean_id.clone(),
+            },
+        )
+        .await
     {
-        IpcResponse::PostureFixed {
+        Ok(IpcResponse::PostureFixed {
             check_id,
             message_zh,
             message_en,
-        } => Ok(PostureFixOutcome {
+        }) => Ok(PostureFixOutcome {
             check_id,
             message_zh,
             message_en,
         }),
-        other => Err(unexpected("PostureFixed", &other)),
+        Ok(other) => Err(unexpected("PostureFixed", &other)),
+        #[cfg(windows)]
+        Err(UiError::Daemon(msg))
+            if msg.starts_with(s8guard_pal_win::ADMIN_ELEVATION_REQUIRED_PREFIX) =>
+        {
+            let action = match clean_id.as_str() {
+                "smbv1" => "posture_smbv1",
+                "firewall" => "posture_firewall",
+                "smartscreen" => "posture_smartscreen",
+                _ => {
+                    return Err(UiError::InvalidInput(format!(
+                        "unsupported elevated posture fix: {clean_id}"
+                    )));
+                }
+            };
+            tokio::task::spawn_blocking(move || {
+                s8guard_pal_win::launch_elevated_self_action(action)
+            })
+            .await
+            .map_err(|err| UiError::Daemon(format!("UAC helper task failed: {err}")))?
+            .map_err(|err| UiError::Daemon(err.to_string()))?;
+
+            let (message_zh, message_en) = match clean_id.as_str() {
+                "smbv1" => (
+                    "已透過系統管理員權限停用老舊 SMBv1 伺服器與用戶端驅動並同步更新 Workstation 相依設定，請重新啟動電腦使設定完全生效".to_string(),
+                    "Disabled legacy SMBv1 server & client driver and updated LanmanWorkstation dependencies with Administrator approval; reboot required".to_string(),
+                ),
+                "firewall" => (
+                    "已透過系統管理員權限重新啟用 Windows 防火牆（私人與公用網路設定檔）".to_string(),
+                    "Re-enabled Windows Firewall on Private and Public profiles with Administrator approval".to_string(),
+                ),
+                "smartscreen" => (
+                    "已透過系統管理員權限重新開啟 Windows SmartScreen 應用程式信譽警示（標準警告模式）".to_string(),
+                    "Re-enabled Windows SmartScreen application reputation filter with Administrator approval".to_string(),
+                ),
+                _ => (
+                    "已透過系統管理員權限完成系統安全修復".to_string(),
+                    "Completed system security remediation with Administrator approval".to_string(),
+                ),
+            };
+            Ok(PostureFixOutcome {
+                check_id: clean_id,
+                message_zh,
+                message_en,
+            })
+        }
+        Err(err) => Err(err),
     }
 }
 

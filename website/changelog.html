@@ -548,8 +548,9 @@
         <label for="ver-select" data-i18n="verSelectLbl">切換檢視版本</label>
         <div class="ver-select-wrap">
           <select id="ver-select" class="ver-select" aria-label="選擇版本">
-            <option value="all" data-i18n="verOptAll">全部版本（共 14 個版本）</option>
-            <option value="v1.10.2" data-i18n="jumpLatest">v1.10.2（最新）</option>
+            <option value="all" data-i18n="verOptAll">全部版本（共 15 個版本）</option>
+            <option value="v1.11.0" data-i18n="jumpLatest">v1.11.0（最新）</option>
+            <option value="v1.10.2">v1.10.2</option>
             <option value="v1.10.1">v1.10.1</option>
             <option value="v1.10.0">v1.10.0</option>
             <option value="v1.9.1">v1.9.1</option>
@@ -572,12 +573,35 @@
     </section>
 
     <section class="timeline" aria-label="歷代版本紀錄">
+      <!-- v1.11.0 -->
+      <article id="v1.11.0" class="release-card is-latest">
+        <div class="rel-header">
+          <div class="rel-title-group">
+            <span class="rel-ver">v1.11.0</span>
+            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
+            <span class="rel-date" data-i18n="date1110">2026 年 12 月 8 日</span>
+            <div class="rel-headline" data-i18n="hl1110">企業／電腦教室等級安全邊界：核心強制雙管道 Admin 權限分級與 UAC 按需提權、零 TOCTOU 單一 Handle 權杖核對與 ClickFix 全行精準升級</div>
+          </div>
+          <a class="rel-dl" data-release-tag="v1.11.0" href="https://github.com/begin0808/studio0808-guard/releases/tag/v1.11.0">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span data-i18n="dl1110">下載 v1.11.0 安裝包</span>
+          </a>
+        </div>
+        <ul class="change-list">
+          <li><span class="tag new" data-i18n="tagNew">新增</span><div><strong data-i18n="c1110_1t">Windows 核心強制雙 Named Pipe 權限分級與 UAC 按需提權（P3-10）</strong><span data-i18n="c1110_1d">：新增高完整性管理員專用管道（s8guard-ipc-admin-v1，SDDL 強制 Administrators + High Integrity），服務模式下修改全機 Windows 系統設定（重設 Hosts、修復 SMBv1／防火牆／SmartScreen）需經標準 UAC 授權確認；主介面永遠維持標準使用者權限，日常防毒開關與顯示副檔名維持免跳 UAC。</span></div></li>
+          <li><span class="tag fix" data-i18n="tagFix">修正</span><div><strong data-i18n="c1110_2t">連線權杖直接擷取與單一 Handle AccessCheck（徹底消除 PID 重用與雙重開檔競態）</strong><span data-i18n="c1110_2d">：服務端改用 ImpersonateNamedPipeClient 搭配 RAII 立即 RevertToSelf 擷取真實呼叫端權杖，同時驗證 TokenElevationTypeFull 並於檔案真身檢驗時對「同一支已開啟 Handle」直接執行含完整性標籤（LABEL_SECURITY_INFORMATION）的 AccessCheck。</span></div></li>
+          <li><span class="tag imp" data-i18n="tagImp">優化</span><div><strong data-i18n="c1110_3t">ClickFix 規則全行覆蓋與防繞過全面補齊</strong><span data-i18n="c1110_3d">：嚴格鎖定 printui.dll 僅限首參數放行、阻斷多指令串接濫用官方網域降級、移除中段行數視窗盲區全行檢驗、區分公網 IP 與區網 UNC（含 powershell -File 與 cmd start）、補齊混淆管線（| & ('ie'+'x')）與官方 iwr -useb 支援。</span></div></li>
+          <li><span class="tag fix" data-i18n="tagFix">修正</span><div><strong data-i18n="c1110_4t">SMBv1 升級自我修復檢查與 fail-closed 相依讀取</strong><span data-i18n="c1110_4d">：體檢自動偵測 mrxsmb10 已停用但 LanmanWorkstation 仍殘留 MRxSmb10 相依的舊版升級環境並提供一鍵清理；相依清單格式異常時安全中止不盲目停用驅動。</span></div></li>
+        </ul>
+      </article>
+
       <!-- v1.10.2 -->
-      <article id="v1.10.2" class="release-card is-latest">
+      <article id="v1.10.2" class="release-card">
         <div class="rel-header">
           <div class="rel-title-group">
             <span class="rel-ver">v1.10.2</span>
-            <span class="rel-badge" data-i18n="latestBadge">最新版本</span>
             <span class="rel-date" data-i18n="date1102">2026 年 12 月 8 日</span>
             <div class="rel-headline" data-i18n="hl1102">差異複檢精進：SMBv1 相依服務安全同步、剪貼簿原生系統通知與開機靜默常駐、Named Pipe 權杖權限核對與反 ClickFix 規則升級</div>
           </div>
@@ -1081,12 +1105,23 @@
         pageTitle: "Release Notes & Changelog",
         pageSub: "Full history of new features, UI improvements, and security fixes across every official Studio0808 Guard release.",
         verSelectLbl: "Select version",
-        verOptAll: "All versions (14 releases)",
-        jumpLatest: "v1.10.2 (Latest)",
+        verOptAll: "All versions (15 releases)",
+        jumpLatest: "v1.11.0 (Latest)",
         latestBadge: "Latest",
         tagNew: "New",
         tagImp: "Improved",
         tagFix: "Fixed",
+        date1110: "Dec 8, 2026",
+        hl1110: "Lab & Enterprise Security Boundary: Kernel-Enforced Dual-Pipe Admin Tiering with On-Demand UAC, Single-Handle Pipe-Token AccessCheck & Full-Line ClickFix Hardening",
+        dl1110: "Download v1.11.0 Installer",
+        c1110_1t: "Kernel-Enforced High-Integrity Admin Named Pipe & On-Demand UAC (P3-10)",
+        c1110_1d: ": Adds a High-Integrity Administrators-only Named Pipe (s8guard-ipc-admin-v1). In Windows Service mode, machine-wide OS writes (Reset Hosts, HKLM SMBv1/Firewall/SmartScreen fixes) trigger a clean on-demand UAC prompt via a one-shot headless helper while keeping the main UI unprivileged and routine toggles UAC-free.",
+        c1110_2t: "Live Pipe-Token Capture & Single-Handle File AccessCheck (Zero PID/TOCTOU Race)",
+        c1110_2d: ": Replaces PID-based caller lookup with ImpersonateNamedPipeClient -> OpenThreadToken -> immediate RAII RevertToSelf, verifying TokenElevationTypeFull and checking FILE_READ_DATA + LABEL_SECURITY_INFORMATION on the exact file handle that gets hashed.",
+        c1110_3t: "Full-Line ClickFix Coverage & Strict Bypass Hardening",
+        c1110_3d: ": Enforces strict first-argument printui.dll matching, blocks chained-command allowlist abuse, inspects every line within 64 KiB (zero middle blind spot), escalates public-IP UNC shares, detects obfuscated pipe execution, and recognizes official iwr -useb one-liners.",
+        c1110_4t: "SMBv1 Self-Healing Dependency Audit & Fail-Closed Multi-SZ Parsing",
+        c1110_4d: ": Flags machines where mrxsmb10 is disabled while LanmanWorkstation still lists MRxSmb10 for one-click repair, and aborts safely if DependOnService cannot be parsed.",
         date1102: "Dec 8, 2026",
         hl1102: "Post-Reaudit Hardening: Safe SMBv1 Dependency Sync, Native Clipboard Toast Alerts & Tray Autostart, Daemon Pipe AccessCheck & Upgraded ClickFix Engine",
         dl1102: "Download v1.10.2 Installer",

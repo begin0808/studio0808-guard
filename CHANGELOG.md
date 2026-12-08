@@ -4,6 +4,17 @@ All notable changes to **Studio0808 Guard** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 Full bilingual release notes are also published at https://begin0808.github.io/studio0808-guard/changelog.html.
 
+## [1.11.0] - 2026-12-08
+
+### Added — Kernel-Enforced Admin Privilege Tiering (`P3-10`)
+- **Dual Named Pipe Architecture (`\\.\pipe\s8guard-ipc-admin-v1`)**: Added a companion High-Integrity Admin-only Named Pipe (`D:P(D;;GA;;;NU)(D;;GA;;;AN)(A;;GA;;;SY)(A;;GRGW;;;BA)S:(ML;;NW;;;HI)`) enforced by the Windows kernel at `CreateFile`. Under Windows Service (`LocalSystem`) mode, machine-wide Windows system writes (`ResetHostsFile` and HKLM `ApplyPostureFix`: SMBv1, Firewall, SmartScreen) are strictly rejected over the standard pipe and require both the High-Integrity Admin Pipe AND a defense-in-depth `ImpersonateNamedPipeClient` token verification (`BUILTIN\Administrators` + `TokenElevationTypeFull`). Routine antivirus toggles and per-user HKCU File Extensions remediation continue to work without UAC prompts.
+- **On-Demand UAC Elevation Helper (`--admin-action`)**: Keeps the main `s8guard-ui` process strictly standard-user and `#![forbid(unsafe_code)]`; when a user clicks a machine-wide system fix in service mode, `s8guard-ui` triggers a standard Windows UAC prompt (`ShellExecuteExW` `"runas"`) for a one-shot headless `--admin-action` helper over the Admin Named Pipe that exits immediately after completion.
+
+### Security & Accuracy Polish (`R-01` – `R-08`)
+- **Zero-TOCTOU Pipe Token Capture & Single-Handle File `AccessCheck` (`R-05`, `R-06`)**: Replaced PID-based caller lookup with live Named Pipe impersonation token capture (`ImpersonateNamedPipeClient` → `OpenThreadToken` → immediate `RevertToSelf` via RAII guard), eliminating PID-reuse races; `InspectFileAuthenticity` now performs `AccessCheck(FILE_READ_DATA)` (including `LABEL_SECURITY_INFORMATION` for `NO_READ_UP`) directly on the exact open handle that is hashed.
+- **Hardened ClickFix Rules & Complete Line Coverage (`R-01`, `R-02`, `R-03`, `R-04`, `R-08`)**: Tightened `printui.dll,PrintUIEntry` exemption to require strict first-argument matching (blocking trailing-argument bypasses); disallowed allowlist downgrades when commands are chained (`;`, `&`, multi-`irm`/`iwr`); removed the 32+16 head/tail gap to inspect all lines within the 64 KiB budget; escalated public-IP/FQDN UNC paths (`msiexec`, `rundll32`, `powershell -File`, `cmd start`) to `malicious`; added generic `irm`/`iwr` pipe-to-command detection while recognizing `-useb` / `-UseBasicParsing` for official developer installers.
+- **SMBv1 Self-Healing Posture Check (`R-07`)**: `check_smbv1` now detects machines upgraded from `v1.10.1` where `mrxsmb10` is disabled (`Start=4`) while `LanmanWorkstation\DependOnService` still retains `MRxSmb10` and offers one-click cleanup; `read_hklm_multi_sz` now fails closed on malformed values instead of silently skipping dependency removal.
+
 ## [1.10.2] - 2026-12-08
 
 ### Security & Reliability Polish (Post-Reaudit Hardening)

@@ -73,6 +73,23 @@ pub fn has_minimized_flag() -> bool {
     std::env::args().skip(1).any(|arg| arg == "--minimized")
 }
 
+/// Extracts an optional one-shot `--admin-action <action>` flag used when
+/// `s8guard-ui.exe` is elevated via UAC (`ShellExecuteExW` `"runas"`) to execute
+/// a single machine-wide admin IPC request over the High-Integrity Admin Named Pipe
+/// and exit immediately (`v1.11.0`, P3-10).
+#[must_use]
+pub fn extract_cli_admin_action() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--admin-action" {
+            if let Some(action) = args.next() {
+                return Some(action);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(windows)]
 fn default_pipe_name() -> String {
     let raw_user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string());

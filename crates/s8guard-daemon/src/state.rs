@@ -62,11 +62,22 @@ const PROGRESS_THROTTLE_INTERVAL: Duration = Duration::from_millis(50);
 /// scans and tests observe every single progress step.
 const PROGRESS_UNTHROTTLED_INITIAL_FILES: u64 = 25;
 
-/// Calling client identity attached to each IPC connection for security audit logs.
-#[derive(Debug, Clone, Copy, Default)]
+/// Calling client identity attached to each IPC connection for security audit logs
+/// and privilege-tiered access control (`v1.11.0`, P3-10 / R-05 / R-06).
+#[derive(Debug, Clone, Default)]
 pub struct PeerIdentity {
     /// Local OS process ID of the connected IPC client (from `GetNamedPipeClientProcessId`).
     pub pid: Option<u32>,
+    /// `true` when this connection arrived via the kernel-enforced High-Integrity
+    /// Admin Named Pipe (`\\.\pipe\s8guard-ipc-admin-v1`, `v1.11.0`).
+    pub is_admin_pipe: bool,
+    /// `true` when the client's captured impersonation token passed both
+    /// `TokenElevationTypeFull` and `BUILTIN\Administrators` (`S-1-5-32-544`) checks.
+    pub is_elevated_admin: bool,
+    /// Impersonation token captured directly from the live Named Pipe via
+    /// `ImpersonateNamedPipeClient` → `OpenThreadToken` → `RevertToSelf`.
+    #[cfg(windows)]
+    pub client_token: Option<Arc<std::os::windows::io::OwnedHandle>>,
 }
 
 /// Initialization options for [`DaemonState`] and [`crate::server::DaemonServer`].
@@ -892,7 +903,18 @@ impl DaemonState {
             }
 
             IpcRequest::ResetHostsFile => {
-                info!(client_pid = ?peer.pid, "AUDIT: ResetHostsFile requested");
+                info!(
+                    client_pid = ?peer.pid,
+                    admin_pipe = peer.is_admin_pipe,
+                    elevated_admin = peer.is_elevated_admin,
+                    "AUDIT: ResetHostsFile requested"
+                );
+                if let Err(msg) = check_machine_write_authorization(&peer) {
+                    return DispatchOutcome {
+                        response: IpcResponse::Error { message: msg },
+                        deferred_scan: None,
+                    };
+                }
                 let resp = self.execute_reset_hosts_file().await;
                 DispatchOutcome {
                     response: resp,
@@ -925,8 +947,18 @@ impl DaemonState {
                 info!(
                     check_id = %check_id,
                     client_pid = ?peer.pid,
+                    admin_pipe = peer.is_admin_pipe,
+                    elevated_admin = peer.is_elevated_admin,
                     "AUDIT: ApplyPostureFix requested"
                 );
+                if check_id != "explorer_extensions" {
+                    if let Err(msg) = check_machine_write_authorization(&peer) {
+                        return DispatchOutcome {
+                            response: IpcResponse::Error { message: msg },
+                            deferred_scan: None,
+                        };
+                    }
+                }
                 let resp = self.execute_apply_posture_fix(check_id).await;
                 DispatchOutcome {
                     response: resp,
@@ -960,7 +992,7 @@ impl DaemonState {
                     client_pid = ?peer.pid,
                     "InspectFileAuthenticity requested"
                 );
-                let resp = self.execute_inspect_file_authenticity(path, peer.pid).await;
+                let resp = self.execute_inspect_file_authenticity(path, peer).await;
                 DispatchOutcome {
                     response: resp,
                     deferred_scan: None,
@@ -2445,7 +2477,7 @@ impl DaemonState {
     async fn execute_inspect_file_authenticity(
         self: &Arc<Self>,
         path: PathBuf,
-        client_pid: Option<u32>,
+        peer: PeerIdentity,
     ) -> IpcResponse {
         const MAX_FILE_AUTH_BYTES: u64 = 512 * 1024 * 1024;
         let Ok(_permit) = self.file_auth_sem.try_acquire() else {
@@ -2460,24 +2492,26 @@ impl DaemonState {
 
         let res =
             tokio::task::spawn_blocking(move || -> Result<FileAuthenticityReport, S8Error> {
-                // Verify the actual IPC caller process token has `FILE_READ_DATA` permission
-                // on `path` BEFORE SYSTEM opens/hashes it (closes direct-pipe hash oracle, N-04).
+                // Single-handle open + immediate caller token AccessCheck on THAT EXACT
+                // handle before reading/hashing (closes R-05 PID-reuse & R-06 double-open TOCTOU).
+                let mut file = pal.open_safe_readonly(&path)?;
                 #[cfg(windows)]
                 {
-                    if let Some(pid) = client_pid {
-                        s8guard_pal_win::verify_pid_can_read_file(pid, &path)?;
+                    if let Some(ref token) = peer.client_token {
+                        s8guard_pal_win::verify_token_can_read_handle(token, &file)?;
                     } else if is_system_service_context() {
                         return Err(S8Error::Platform(
-                            "無法驗證呼叫端權限，已拒絕於系統服務情境下檢驗此檔案".to_string(),
+                            "無法驗證呼叫端存取權杖，已拒絕於系統服務情境下檢驗此檔案".to_string(),
                         ));
+                    } else if let Some(pid) = peer.pid {
+                        s8guard_pal_win::verify_pid_can_read_file(pid, &path)?;
                     }
                 }
                 #[cfg(not(windows))]
                 {
-                    let _ = client_pid;
+                    let _ = &peer;
                 }
 
-                let mut file = pal.open_safe_readonly(&path)?;
                 // Fail closed if metadata cannot be read (N-09).
                 let meta_len = file.metadata().map_err(S8Error::Io)?.len();
                 if meta_len > MAX_FILE_AUTH_BYTES {
@@ -3096,6 +3130,38 @@ pub(crate) fn is_scheduled_scan_due(
     }
 }
 
+/// Enforces kernel + token privilege tiering for machine-wide Windows system
+/// writes (`ResetHostsFile`, HKLM `ApplyPostureFix`) when running as a privileged
+/// Windows Service (`v1.11.0`, P3-10).
+fn check_machine_write_authorization(peer: &PeerIdentity) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        check_machine_write_authorization_with_mode(peer, is_system_service_context())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = peer;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn check_machine_write_authorization_with_mode(
+    peer: &PeerIdentity,
+    service_mode: bool,
+) -> Result<(), String> {
+    if !service_mode {
+        return Ok(());
+    }
+    if peer.is_admin_pipe && peer.is_elevated_admin {
+        return Ok(());
+    }
+    Err(format!(
+        "{} 此全機系統設定變更需要系統管理員權限，請透過 UAC 授權確認後執行",
+        s8guard_pal_win::ADMIN_ELEVATION_REQUIRED_PREFIX
+    ))
+}
+
 /// Detects whether this process is executing in Session 0 or under a non-interactive
 /// system service account (`LocalSystem` / `LocalService` / `NetworkService`) (`v1.10.2`, N-07).
 ///
@@ -3454,5 +3520,44 @@ mod scheduled_scan_tests {
         let tf_dom = "\"2026-12-01\",\"555\",\"c2.stealer.invalid\",\"domain\",\"botnet_cc\"\n";
         let tf_domains = parse_threatfox_domains_csv(tf_dom);
         assert!(tf_domains.contains("c2.stealer.invalid"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn machine_write_authorization_requires_admin_pipe_and_elevated_token_in_service_mode() {
+        let standard_peer = PeerIdentity {
+            pid: Some(1234),
+            is_admin_pipe: false,
+            is_elevated_admin: false,
+            client_token: None,
+        };
+        assert!(check_machine_write_authorization_with_mode(&standard_peer, false).is_ok());
+        let err = check_machine_write_authorization_with_mode(&standard_peer, true)
+            .expect_err("service mode must reject standard pipe");
+        assert!(err.starts_with(s8guard_pal_win::ADMIN_ELEVATION_REQUIRED_PREFIX));
+
+        let admin_pipe_unverified = PeerIdentity {
+            pid: Some(1234),
+            is_admin_pipe: true,
+            is_elevated_admin: false,
+            client_token: None,
+        };
+        assert!(check_machine_write_authorization_with_mode(&admin_pipe_unverified, true).is_err());
+
+        let elevated_std_pipe = PeerIdentity {
+            pid: Some(1234),
+            is_admin_pipe: false,
+            is_elevated_admin: true,
+            client_token: None,
+        };
+        assert!(check_machine_write_authorization_with_mode(&elevated_std_pipe, true).is_err());
+
+        let authorized = PeerIdentity {
+            pid: Some(1234),
+            is_admin_pipe: true,
+            is_elevated_admin: true,
+            client_token: None,
+        };
+        assert!(check_machine_write_authorization_with_mode(&authorized, true).is_ok());
     }
 }

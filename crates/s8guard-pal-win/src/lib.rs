@@ -92,16 +92,19 @@ pub mod usb_rescue;
 #[cfg(windows)]
 mod win_util;
 
-#[cfg(feature = "tokio-pipe")]
-#[cfg(windows)]
-pub use acl_pipe::create_secure_named_pipe_server;
 #[cfg(windows)]
 pub use acl_pipe::{
-    create_secure_named_pipe_handle, is_system_or_session_zero, named_pipe_client_pid,
-    protect_restricted_directory, query_object_dacl_sddl, validate_local_pipe_name,
-    verify_pid_can_read_file, DirectoryAclScope, DEFAULT_IPC_PIPE_NAME, IPC_PIPE_BUFFER_BYTES,
-    IPC_PIPE_SDDL, RESTRICTED_DIR_SDDL_STRICT,
+    admin_pipe_name_for, capture_named_pipe_client_token, create_secure_admin_named_pipe_handle,
+    create_secure_named_pipe_handle, is_allowed_elevated_action, is_system_or_session_zero,
+    launch_elevated_self_action, named_pipe_client_pid, protect_restricted_directory,
+    query_object_dacl_sddl, token_is_elevated_admin, validate_local_pipe_name,
+    verify_pid_can_read_file, verify_token_can_read_handle, DirectoryAclScope,
+    ADMIN_ELEVATION_REQUIRED_PREFIX, ADMIN_IPC_PIPE_NAME, ADMIN_IPC_PIPE_SDDL,
+    DEFAULT_IPC_PIPE_NAME, IPC_PIPE_BUFFER_BYTES, IPC_PIPE_SDDL, RESTRICTED_DIR_SDDL_STRICT,
 };
+#[cfg(feature = "tokio-pipe")]
+#[cfg(windows)]
+pub use acl_pipe::{create_secure_admin_named_pipe_server, create_secure_named_pipe_server};
 #[cfg(windows)]
 pub use cleaner::{
     execute_safe_cleanup, is_forbidden_system_cleanup_root, scan_safe_cleanup_targets,

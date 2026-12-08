@@ -1,4 +1,4 @@
-# Studio0808 Guard 使用者操作手冊（v1.10.2）
+# Studio0808 Guard 使用者操作手冊（v1.11.0）
 
 歡迎使用 **Studio0808 Guard**！這是一款以 Rust 打造的輕量、無驅動（零藍畫面風險）、開源（MPL-2.0）且極度重視隱私的 Windows 10/11 防毒軟體。
 
@@ -29,7 +29,7 @@
 在 PowerShell 切換至下載資料夾執行：
 
 ```powershell
-(Get-FileHash '.\Studio0808.Guard_1.10.2_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash '.\Studio0808.Guard_1.11.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()
 Get-Content '.\SHA256SUMS.txt'
 ```
 
