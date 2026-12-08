@@ -1041,7 +1041,7 @@
               </svg>
             </div>
             <div class="kpi-text">
-              <div class="val" id="kpi-hashes">50,000+</div>
+              <div class="val" id="kpi-hashes">290,000+</div>
               <div class="lbl" data-i18n="kpiHashLbl">活躍惡意特徵庫</div>
             </div>
           </div>
@@ -1320,7 +1320,7 @@
           <summary data-i18n="faq2q">要怎麼確認下載到的安裝檔沒有被竄改或掉包？</summary>
           <div class="faq-ans">
             <p data-i18n="faq2a1">每次發版都會同步提供官方 SHA256SUMS.txt 檢查碼清單。下載完成後，在 PowerShell 執行下方指令，比對結果與發佈頁的 SHA-256 完全一致即可確認是原版檔案：</p>
-            <code class="faq-code">(Get-FileHash '.\Studio0808.Guard_1.9.1_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()</code>
+            <code class="faq-code">(Get-FileHash '.\Studio0808.Guard_1.11.0_x64-setup.exe' -Algorithm SHA256).Hash.ToLower()</code>
           </div>
         </details>
 
@@ -1675,7 +1675,7 @@
           liveData.ver = String(m.db_version || "-");
           var notes = String(m.release_notes || "");
           var hashMatch = /\((\d+)\s+hashes\)/i.exec(notes);
-          liveData.hashes = hashMatch ? Number(hashMatch[1]).toLocaleString("en-US") : "50,000+";
+          liveData.hashes = hashMatch ? Number(hashMatch[1]).toLocaleString("en-US") : "290,000+";
           liveData.pubAt = m.published_at || null;
           liveData.sha = String(m.bundle_sha256 || "-");
           renderDynamic();
