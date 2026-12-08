@@ -30,9 +30,10 @@ name: Signature Factory
 
 on:
   schedule:
-    # Off-peak UTC hours (01:43 / 09:43 / 17:43 UTC = 09:43 / 17:43 / 01:43 UTC+8 Taiwan Time)
-    # to avoid GitHub Actions' congested 00:00-00:30 UTC midnight cron window.
-    - cron: "43 1,9,17 * * *"
+    # Off-peak UTC hours every 6 hours (01:19 / 07:19 / 13:19 / 19:19 UTC =
+    # 09:19 / 15:19 / 21:19 / 03:19 UTC+8 Taiwan Time) — 4 daily slots so even
+    # if GitHub Actions occasionally drops a cron under peak load, feeds stay fresh daily.
+    - cron: "19 1,7,13,19 * * *"
   workflow_dispatch:
     inputs:
       publish:

@@ -1195,22 +1195,22 @@
         </div>
 
         <div class="shot-gallery" aria-label="實機畫面截圖">
-          <a class="shot-card" href="./screenshots/dashboard-home.png" target="_blank" rel="noopener">
-            <img src="./screenshots/dashboard-home.png" alt="Studio0808 Guard 主介面實機截圖" loading="lazy" />
+          <a class="shot-card" data-shot-file="dashboard-home.png" href="./screenshots/dashboard-home.png" target="_blank" rel="noopener">
+            <img data-shot-file="dashboard-home.png" src="./screenshots/dashboard-home.png" alt="Studio0808 Guard 主介面實機截圖" loading="lazy" />
             <div class="shot-cap">
               <span data-i18n="shot1t">主介面與電腦健檢</span>
               <span class="shot-sub" data-i18n="shot1d">一鍵快速掃描、即時防護與病毒碼狀態</span>
             </div>
           </a>
-          <a class="shot-card" href="./screenshots/security-posture.png" target="_blank" rel="noopener">
-            <img src="./screenshots/security-posture.png" alt="Studio0808 Guard Windows 安全體檢評分截圖" loading="lazy" />
+          <a class="shot-card" data-shot-file="security-posture.png" href="./screenshots/security-posture.png" target="_blank" rel="noopener">
+            <img data-shot-file="security-posture.png" src="./screenshots/security-posture.png" alt="Studio0808 Guard Windows 安全體檢評分截圖" loading="lazy" />
             <div class="shot-cap">
               <span data-i18n="shot2t">Windows 安全體檢（0–100 分）</span>
               <span class="shot-sub" data-i18n="shot2d">UAC、防火牆、RDP、SMBv1、顯示副檔名與一鍵修復</span>
             </div>
           </a>
-          <a class="shot-card" href="./screenshots/network-process-hosts.png" target="_blank" rel="noopener">
-            <img src="./screenshots/network-process-hosts.png" alt="Studio0808 Guard 網路 C2、假冒系統程序與 Hosts 稽核截圖" loading="lazy" />
+          <a class="shot-card" data-shot-file="network-process-hosts.png" href="./screenshots/network-process-hosts.png" target="_blank" rel="noopener">
+            <img data-shot-file="network-process-hosts.png" src="./screenshots/network-process-hosts.png" alt="Studio0808 Guard 網路 C2、假冒系統程序與 Hosts 稽核截圖" loading="lazy" />
             <div class="shot-cap">
               <span data-i18n="shot3t">網路 C2 · 假冒程序 · Hosts 稽核</span>
               <span class="shot-sub" data-i18n="shot3d">即時外連情資比對、系統簽章驗真與 DNS 防劫持</span>
@@ -1272,7 +1272,7 @@
             </div>
             <h3 data-i18n="f4t">數位簽章更新＋一鍵驗證升級</h3>
           </div>
-          <p data-i18n="f4d">每 8 小時發布 Ed25519 簽章病毒碼（含零誤報閘門與空檔硬保護），主程式並內建 SHA-256 核對一鍵原地升級。</p>
+          <p data-i18n="f4d">每 6 小時發布 Ed25519 簽章病毒碼（含零誤報閘門與空檔硬保護），主程式並內建 SHA-256 核對一鍵原地升級。</p>
         </article>
 
         <article class="feat">
@@ -1360,7 +1360,7 @@
             </div>
             <div>
               <h3 data-i18n="feedTitle">即時病毒碼更新站</h3>
-              <div class="feed-sub" data-i18n="feedSub">每 8 小時全自動簽章發布（台灣時間 01:43 / 09:43 / 17:43），供軟體背景免費更新使用。</div>
+              <div class="feed-sub" data-i18n="feedSub">每 6 小時全自動簽章發布（台灣時間 03:19 / 09:19 / 15:19 / 21:19），供軟體背景免費更新使用。</div>
             </div>
           </div>
           <span class="brand-tag" id="feed-badge">
@@ -1521,7 +1521,7 @@
         f3t: "Real-Time Shields + USB Rescue & Posture Fixes",
         f3d: "Hot-folder & USB shields, USB hidden-folder one-click rescue, RAM-only Anti-ClickFix clipboard guard, custom ransomware canaries, Feodo/ThreatFox C2 monitor, and 0-100 posture one-click fixes.",
         f4t: "Ed25519 Signed Feeds + Verified Self-Updater",
-        f4d: "Automated threat feed refresh every 8 hours with Ed25519 verification, anti-rollback, zero-FP gates, and one-click SHA-256 verified app upgrades.",
+        f4d: "Automated threat feed refresh every 6 hours with Ed25519 verification, anti-rollback, zero-FP gates, and one-click SHA-256 verified app upgrades.",
         f5t: "Encrypted Vault & File Authenticity Card",
         f5d: "ChaCha20-Poly1305 encrypted quarantine with one-click Restore & Exclude, File Authenticity Inspector (SHA-256 + offline Authenticode publisher + VirusTotal lookup), and auto-retention pruning.",
         f6t: "Zero Telemetry · Offline Mode",
@@ -1541,7 +1541,7 @@
         faq5q: "What if a legitimate file is flagged by mistake?",
         faq5a1: "Quarantined files are encrypted and stored safely in the Quarantine Vault rather than permanently deleted. You can one-click 'Restore & Exclude' anytime, or submit the file's SHA-256 (never the file itself) on GitHub Issues for fast allowlist remediation.",
         feedTitle: "Live Signed Signature Feed",
-        feedSub: "Published automatically every 8 hours (01:43 / 09:43 / 17:43 UTC+8) for free background signature updates.",
+        feedSub: "Published automatically every 6 hours (03:19 / 09:19 / 15:19 / 21:19 UTC+8) for free background signature updates.",
         feedBadge: "Online · Ed25519 Signed",
         feedVerK: "Current Version",
         feedTimeK: "Last Published",
@@ -1598,8 +1598,8 @@
           setText(
             "live-pill-text",
             lang === "en"
-              ? "Signed signature server · Updated every 8 hours"
-              : "數位簽章病毒碼伺服器 · 每 8 小時自動更新"
+              ? "Signed signature server · Updated every 6 hours"
+              : "數位簽章病毒碼伺服器 · 每 6 小時自動更新"
           );
           setText("kpi-version", lang === "en" ? "Auto-updated" : "自動更新");
         }
@@ -1625,6 +1625,14 @@
           var el = i18nNodes[i];
           var key = el.getAttribute("data-i18n");
           el.textContent = (lang === "en" && EN[key]) ? EN[key] : (el.getAttribute("data-zh") || "");
+        }
+        var shotNodes = document.querySelectorAll("[data-shot-file]");
+        var shotPrefix = lang === "en" ? "./screenshots/en/" : "./screenshots/";
+        for (var s = 0; s < shotNodes.length; s++) {
+          var sn = shotNodes[s];
+          var file = sn.getAttribute("data-shot-file");
+          if (sn.tagName === "IMG") sn.setAttribute("src", shotPrefix + file);
+          if (sn.tagName === "A") sn.setAttribute("href", shotPrefix + file);
         }
         var toggles = document.querySelectorAll("[data-lang-toggle]");
         for (var t = 0; t < toggles.length; t++) {

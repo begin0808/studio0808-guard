@@ -33,13 +33,13 @@
 ## Screenshots
 
 ### Main Dashboard (One-Click Health Check & Real-Time Protection)
-![Studio0808 Guard Main Dashboard](docs/screenshots/dashboard-home.png)
+![Studio0808 Guard Main Dashboard](docs/screenshots/en/dashboard-home.png)
 
 ### Windows Security Posture Health Check (0–100 Score)
-![Studio0808 Guard Security Posture Score](docs/screenshots/security-posture.png)
+![Studio0808 Guard Security Posture Score](docs/screenshots/en/security-posture.png)
 
 ### Outbound C2 Monitor · Fake System Process Hunter · Hosts & DNS Audit
-![Studio0808 Guard Network, Process & Hosts Audit](docs/screenshots/network-process-hosts.png)
+![Studio0808 Guard Network, Process & Hosts Audit](docs/screenshots/en/network-process-hosts.png)
 
 ---
 
@@ -48,7 +48,7 @@
 - 🛡️ **Driverless & Zero-BSOD Architecture**: Pure user-mode Rust engine with zero kernel drivers, designed to run safely alongside Windows Defender.
 - ⚡ **4-Stage Fast Scan Funnel + Fileless Memory YARA-X**: Clean-file SQLite cache accelerates repeat scans → Authenticode trust shortcut → Bloom filter + SQLite hash lookup → ZIP/7z/GZIP/TAR.GZ/ISO unpacking, `.lnk` & NTFS ADS inspection, Office macro / PDF analysis, live process memory YARA-X scanning, Infostealer / ClickFix / Crypto-Clipper YARA-X rules, and PE heuristics.
 - 🔥 **Real-Time Shields, Everyday Rescue & Blue-Team Audits**: USB auto-scan + **USB Hidden-Folder One-Click Rescue (shortcut-worm fix)**, **Anti-ClickFix Clipboard Guard (RAM-only, zero-PII)**, **0–100 Windows Security Posture Check with File Extensions check & Safe One-Click Fixes**, **File Authenticity Inspector (SHA-256 + offline Authenticode publisher + scan verdict)**, **Safe Space Cleaner (`%TEMP%` & browser image/code caches only — never touches passwords/cookies/bookmarks)**, pausable hot-zone watcher, reboot-persistent scheduled scans, custom ransomware canary folders, live outbound **Feodo + ThreatFox + URLhaus** C2 monitor, Fake System Process Hunter, Hosts & DNS Hijack Audit, and HTML/CSV/JSON report export.
-- 🔐 **Ed25519-Signed Signature Updates**: Auto-checks 20 seconds after startup and every 6 hours against our 8-hour signature factory (01:43 / 09:43 / 17:43 UTC+8) with zero-FP gates, anti-rollback protection, and atomic hot-swapping.
+- 🔐 **Ed25519-Signed Signature Updates**: Auto-checks 20 seconds after startup and every 6 hours against our automated 6-hour signature factory (03:19 / 09:19 / 15:19 / 21:19 UTC+8) with zero-FP gates, anti-rollback protection, and atomic hot-swapping.
 - 🗄️ **Encrypted Quarantine Vault & Exclusions**: ChaCha20-Poly1305 encryption with strict reparse-point refusal (anti-LPE), graphical scan exclusions, and one-click Vault "Restore & Exclude".
 - ☀️ **Clean Light Interface & Native Tray Alerts**: Responsive unified light UI (繁體中文 / English) with 4-color dynamic tray shield icons and Windows native Toast notifications.
 
