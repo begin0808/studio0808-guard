@@ -48,7 +48,9 @@ param(
     [int]$MinThreatFoxConfidence = 75,
     [int]$MinEntries = 1,
     [int]$MaxEntries = 2000000,
+    [int]$MaxMalwareBazaarFullEntries = 250000,
     [string[]]$BenignFiles = @(),
+    [switch]$SkipMalwareBazaarFull,
     [switch]$SkipBuild
 )
 
@@ -56,8 +58,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $MalwareBazaarExportFile = 'recent.csv'
+$MalwareBazaarFullExportFile = 'full.csv.zip'
 $ThreatFoxExportFile = 'full.csv.zip'
 $MaxFeedBytes = 256MB
+$MaxFullArchiveBytes = 512MB
 # Independent copy of the protected 0-byte digest for the post-aggregation assertion.
 $EmptyFileSha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 
@@ -172,6 +176,277 @@ function Save-Feed([string]$Url, [string]$Destination, [string]$Label, [string]$
     }
 }
 
+function Ensure-MalwareBazaarFilterType {
+    if ('S8MalwareBazaarFilter' -as [type]) { return }
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+public sealed class S8MalwareBazaarFilterResult {
+    public long TotalDataRows { get; set; }
+    public long MatchedWindowsRows { get; set; }
+    public int WrittenRows { get; set; }
+    public string OrderDetected { get; set; }
+}
+
+public static class S8MalwareBazaarFilter {
+    private const string EmptySha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    private static readonly HashSet<string> WindowsTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "exe", "dll", "msi", "ps1", "vbs", "vbe", "bat", "cmd", "lnk", "hta", "scr",
+        "js", "jse", "wsf", "doc", "docm", "xls", "xlsm", "rtf", "iso", "cab", "chm",
+        "cpl", "ocx", "sys", "pif", "com", "jar"
+    };
+
+    private static List<string> SplitCsv(string line, int maxCols) {
+        var fields = new List<string>(maxCols + 1);
+        var sb = new StringBuilder(64);
+        bool inQuotes = false;
+        int len = line.Length;
+        for (int i = 0; i < len; i++) {
+            char ch = line[i];
+            if (inQuotes) {
+                if (ch == '"') {
+                    if (i + 1 < len && line[i + 1] == '"') {
+                        sb.Append('"');
+                        i++;
+                    } else {
+                        inQuotes = false;
+                    }
+                } else {
+                    sb.Append(ch);
+                }
+            } else {
+                if (ch == '"' && sb.Length == 0) {
+                    inQuotes = true;
+                } else if (ch == ',') {
+                    fields.Add(sb.ToString().Trim());
+                    sb.Length = 0;
+                    if (fields.Count > maxCols) return fields;
+                } else if (ch == '"' && sb.ToString().Trim().Length == 0) {
+                    sb.Length = 0;
+                    inQuotes = true;
+                } else {
+                    sb.Append(ch);
+                }
+            }
+        }
+        fields.Add(sb.ToString().Trim());
+        return fields;
+    }
+
+    private static bool IsHex64(string s) {
+        if (s == null || s.Length != 64) return false;
+        for (int i = 0; i < 64; i++) {
+            char c = s[i];
+            bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    private static string EscapeCsv(string s) {
+        if (string.IsNullOrEmpty(s)) return "n/a";
+        return s.Replace("\"", "").Replace("\r", " ").Replace("\n", " ").Trim();
+    }
+
+    public static S8MalwareBazaarFilterResult FilterStream(Stream input, string outputPath, int maxEntries) {
+        if (maxEntries < 1) maxEntries = 1;
+        int colFirstSeen = 0;
+        int colSha256 = 1;
+        int colFileType = 6;
+        int colSig = 8;
+        int maxCol = 8;
+
+        long totalDataRows = 0;
+        long matchedRows = 0;
+        string firstTs = null;
+        string order = "unknown";
+        bool descending = true;
+
+        var ring = new string[maxEntries];
+        int ringPos = 0;
+        int ringCount = 0;
+
+        using (var reader = new StreamReader(input, Encoding.UTF8, true, 65536, true)) {
+            string line;
+            while ((line = reader.ReadLine()) != null) {
+                if (line.Length == 0) continue;
+                int start = 0;
+                while (start < line.Length && char.IsWhiteSpace(line[start])) start++;
+                if (start >= line.Length) continue;
+
+                if (line[start] == '#') {
+                    string comment = line.Substring(start + 1);
+                    if (comment.IndexOf("sha256_hash", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        var hdr = SplitCsv(comment, 20);
+                        for (int idx = 0; idx < hdr.Count; idx++) {
+                            string h = hdr[idx];
+                            if (h.Equals("first_seen_utc", StringComparison.OrdinalIgnoreCase)) colFirstSeen = idx;
+                            else if (h.Equals("sha256_hash", StringComparison.OrdinalIgnoreCase)) colSha256 = idx;
+                            else if (h.Equals("file_type_guess", StringComparison.OrdinalIgnoreCase)) colFileType = idx;
+                            else if (h.Equals("signature", StringComparison.OrdinalIgnoreCase)) colSig = idx;
+                        }
+                        maxCol = Math.Max(Math.Max(colFirstSeen, colSha256), Math.Max(colFileType, colSig));
+                    }
+                    continue;
+                }
+
+                totalDataRows++;
+                var fields = SplitCsv(line, maxCol);
+                if (fields.Count <= maxCol) continue;
+
+                string fileType = fields[colFileType];
+                if (!WindowsTypes.Contains(fileType)) continue;
+
+                string sha256 = fields[colSha256];
+                if (!IsHex64(sha256)) continue;
+                if (sha256.Equals(EmptySha256, StringComparison.OrdinalIgnoreCase)) continue;
+
+                string ts = fields[colFirstSeen];
+                if (firstTs == null && ts.Length >= 10) {
+                    firstTs = ts;
+                } else if (order == "unknown" && matchedRows >= 500 && ts.Length >= 10 && firstTs != null) {
+                    int cmp = string.CompareOrdinal(ts, firstTs);
+                    if (cmp < 0) {
+                        descending = true;
+                        order = "descending";
+                    } else if (cmp > 0) {
+                        descending = false;
+                        order = "ascending";
+                        ringPos = ringCount % maxEntries;
+                    }
+                }
+
+                string sig = EscapeCsv(fields[colSig]);
+                string record = "\"" + sha256.ToLowerInvariant() + "\",\"" + sig + "\"";
+                matchedRows++;
+
+                if (descending) {
+                    ring[ringCount++] = record;
+                    if (ringCount >= maxEntries) {
+                        if (order == "unknown") order = "descending-assumed";
+                        break;
+                    }
+                } else {
+                    ring[ringPos] = record;
+                    ringPos = (ringPos + 1) % maxEntries;
+                    if (ringCount < maxEntries) ringCount++;
+                }
+            }
+        }
+
+        using (var writer = new StreamWriter(outputPath, false, new UTF8Encoding(false), 65536)) {
+            writer.WriteLine("# Studio0808 Guard filtered MalwareBazaar Windows archive");
+            writer.WriteLine("# \"sha256_hash\",\"signature\"");
+            if (descending || ringCount < maxEntries) {
+                for (int i = 0; i < ringCount; i++) {
+                    writer.WriteLine(ring[i]);
+                }
+            } else {
+                // Emit newest-first from the circular buffer.
+                for (int i = 0; i < ringCount; i++) {
+                    int idx = (ringPos - 1 - i + maxEntries) % maxEntries;
+                    writer.WriteLine(ring[idx]);
+                }
+            }
+        }
+
+        return new S8MalwareBazaarFilterResult {
+            TotalDataRows = totalDataRows,
+            MatchedWindowsRows = matchedRows,
+            WrittenRows = ringCount,
+            OrderDetected = order
+        };
+    }
+}
+'@
+}
+
+function Save-MalwareBazaarFullFeed([string]$Url, [string]$Destination, [string]$SecretToRedact, [int]$MaxKeepEntries) {
+    $zipTemp = "$Destination.zip"
+    $headers = @{}
+    if ($SecretToRedact) { $headers['Auth-Key'] = $SecretToRedact }
+    try {
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+                $iwrParams = @{
+                    Uri                = $Url
+                    OutFile            = $zipTemp
+                    Headers            = $headers
+                    UseBasicParsing    = $true
+                    TimeoutSec         = 300
+                    UserAgent          = 's8guard-signature-factory'
+                    MaximumRedirection = 3
+                }
+                if ($PSVersionTable.PSVersion.Major -ge 7) {
+                    $iwrParams['HttpVersion'] = [Version]'1.1'
+                }
+                Invoke-WebRequest @iwrParams
+                break
+            } catch {
+                $msg = "$_"
+                if ($SecretToRedact) { $msg = $msg.Replace($SecretToRedact, '<REDACTED>') }
+                if ($attempt -eq 3 -and (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
+                    $curlHeader = if ($SecretToRedact) { @('-H', "Auth-Key: $SecretToRedact") } else { @() }
+                    & curl.exe --silent --show-error --fail --location --http1.1 --max-redirs 3 --max-time 300 --retry 2 --retry-delay 5 -A 's8guard-signature-factory' @curlHeader -o $zipTemp $Url
+                    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $zipTemp -PathType Leaf) -and (Get-Item -LiteralPath $zipTemp).Length -gt 0) {
+                        break
+                    }
+                }
+                if ($attempt -eq 3) { throw "Failed to download MalwareBazaar full archive after 3 attempts: $msg" }
+                Start-Sleep -Seconds (10 * $attempt)
+            }
+        }
+
+        $zipSize = (Get-Item -LiteralPath $zipTemp).Length
+        if ($zipSize -le 0) { throw "MalwareBazaar full archive is empty." }
+        if ($zipSize -gt $MaxFullArchiveBytes) { throw "MalwareBazaar full archive is $zipSize bytes (> $MaxFullArchiveBytes)." }
+
+        $magicStream = [System.IO.File]::OpenRead($zipTemp)
+        try {
+            $magic = New-Object byte[] 2
+            [void]$magicStream.Read($magic, 0, 2)
+        } finally {
+            $magicStream.Dispose()
+        }
+        if ($magic[0] -ne 0x50 -or $magic[1] -ne 0x4B) {
+            throw "MalwareBazaar full archive is not a valid ZIP file."
+        }
+
+        Ensure-MalwareBazaarFilterType
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($zipTemp)
+        try {
+            $entry = $zip.Entries | Where-Object {
+                $_.FullName -notmatch '[\\/]' -and $_.Name -match '\.(csv|txt)$'
+            } | Select-Object -First 1
+            if (-not $entry) { throw "MalwareBazaar full archive contains no top-level .csv/.txt member." }
+            $entryStream = $entry.Open()
+            try {
+                $stats = [S8MalwareBazaarFilter]::FilterStream($entryStream, $Destination, $MaxKeepEntries)
+            } finally {
+                $entryStream.Dispose()
+            }
+        } finally {
+            $zip.Dispose()
+        }
+
+        $outSize = (Get-Item -LiteralPath $Destination).Length
+        if ($outSize -gt $MaxFeedBytes) {
+            throw "Filtered MalwareBazaar full feed is $outSize bytes (> $MaxFeedBytes)."
+        }
+        Write-Host ("MalwareBazaar full.csv.zip streamed: zip={0:N1} MiB scanned={1} win_matched={2} kept={3} order={4}" -f `
+            ($zipSize / 1MB), $stats.TotalDataRows, $stats.MatchedWindowsRows, $stats.WrittenRows, $stats.OrderDetected)
+    } finally {
+        if (Test-Path -LiteralPath $zipTemp) {
+            Remove-Item -LiteralPath $zipTemp -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 # ---------------------------------------------------------------------------
 $OutDir = Resolve-RepoPath $OutDir
 $WorkDir = Join-Path $OutDir 'work'
@@ -210,6 +485,8 @@ Write-Host "CLI: $script:Cli"
 
 # --- 1. Feeds -----------------------------------------------------------------
 $mbFeed = Join-Path $FeedDir 'malwarebazaar_recent.csv'
+$mbFullFeed = Join-Path $FeedDir 'malwarebazaar_full_win.csv'
+$hasMbFullFeed = $false
 $tfFeed = Join-Path $FeedDir 'threatfox_recent.csv'
 $hashLists = @(Join-Path $RepoRoot 'rules/curated_hashes.txt')
 if ($OfflineFixture) {
@@ -220,7 +497,7 @@ if ($OfflineFixture) {
     $fixtureCurated = Join-Path $fixtureDir 'curated_hashes.txt'
     if (Test-Path -LiteralPath $fixtureCurated) { $hashLists += $fixtureCurated }
 } else {
-    Write-Step "Downloading abuse.ch v2 authenticated threat feeds"
+    Write-Step "Downloading abuse.ch v2 authenticated threat feeds (MalwareBazaar recent + full Windows archive + ThreatFox)"
     $authKey = if ($env:ABUSECH_AUTH_KEY) { $env:ABUSECH_AUTH_KEY.Trim() } else { '' }
     if (-not $authKey) {
         throw "ABUSECH_AUTH_KEY is required for abuse.ch v2 file exports (since Oct 2026). Register a free key at https://auth.abuse.ch/ and set the ABUSECH_AUTH_KEY secret."
@@ -230,6 +507,7 @@ if ($OfflineFixture) {
     }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $mbUrl = "https://mb-api.abuse.ch/v2/files/exports/$authKey/$MalwareBazaarExportFile"
+    $mbFullUrl = "https://mb-api.abuse.ch/v2/files/exports/$authKey/$MalwareBazaarFullExportFile"
     $tfUrl = "https://threatfox-api.abuse.ch/v2/files/exports/$authKey/$ThreatFoxExportFile"
     $hasPrev = $PreviousHashes -and (Test-Path -LiteralPath $PreviousHashes -PathType Leaf)
     $liveFeedsSucceeded = 0
@@ -239,10 +517,20 @@ if ($OfflineFixture) {
         $liveFeedsSucceeded++
     } catch {
         if ($hasPrev) {
-            Write-Warning "MalwareBazaar download failed transiently ($_); carrying forward hashes from PreviousHashes."
-            Set-Content -LiteralPath $mbFeed -Value "# MalwareBazaar skipped after transient error; previous hashes carried forward" -Encoding UTF8
+            Write-Warning "MalwareBazaar recent download failed transiently ($_); carrying forward hashes from PreviousHashes."
+            Set-Content -LiteralPath $mbFeed -Value "# MalwareBazaar recent skipped after transient error; previous hashes carried forward" -Encoding UTF8
         } else {
             throw
+        }
+    }
+
+    if (-not $SkipMalwareBazaarFull -and $MaxMalwareBazaarFullEntries -gt 0) {
+        try {
+            Save-MalwareBazaarFullFeed $mbFullUrl $mbFullFeed $authKey $MaxMalwareBazaarFullEntries
+            $hasMbFullFeed = $true
+            $liveFeedsSucceeded++
+        } catch {
+            Write-Warning "MalwareBazaar full archive failed transiently ($_); continuing with recent + ThreatFox + PreviousHashes."
         }
     }
 
@@ -269,8 +557,20 @@ $windir = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\Windows' }
 $defaultBenign = @(
     (Join-Path $windir 'System32\notepad.exe'),
     (Join-Path $windir 'System32\cmd.exe'),
+    (Join-Path $windir 'System32\WindowsPowerShell\v1.0\powershell.exe'),
     (Join-Path $windir 'System32\kernel32.dll'),
     (Join-Path $windir 'System32\ntdll.dll'),
+    (Join-Path $windir 'System32\user32.dll'),
+    (Join-Path $windir 'System32\advapi32.dll'),
+    (Join-Path $windir 'System32\shell32.dll'),
+    (Join-Path $windir 'System32\svchost.exe'),
+    (Join-Path $windir 'System32\calc.exe'),
+    (Join-Path $windir 'System32\mspaint.exe'),
+    (Join-Path $windir 'System32\regedit.exe'),
+    (Join-Path $windir 'System32\taskmgr.exe'),
+    (Join-Path $windir 'System32\msiexec.exe'),
+    (Join-Path $windir 'System32\conhost.exe'),
+    (Join-Path $windir 'System32\rundll32.exe'),
     (Join-Path $windir 'System32\drivers\etc\hosts'),
     (Join-Path $windir 'explorer.exe'),
     $script:Cli
@@ -279,7 +579,11 @@ $benignCorpus = @($defaultBenign + $BenignFiles | Where-Object { $_ -and (Test-P
 
 $hashesFile = Join-Path $WorkDir 'aggregated_hashes.txt'
 $aggArgs = @('sig', 'aggregate',
-    '--malwarebazaar', $mbFeed,
+    '--malwarebazaar', $mbFeed)
+if ($hasMbFullFeed -and (Test-Path -LiteralPath $mbFullFeed -PathType Leaf)) {
+    $aggArgs += @('--malwarebazaar', $mbFullFeed)
+}
+$aggArgs += @(
     '--threatfox', $tfFeed,
     '--allowlist', (Join-Path $RepoRoot 'rules/allowlist_hashes.txt'),
     '--min-threatfox-confidence', "$MinThreatFoxConfidence",
@@ -348,6 +652,8 @@ $update = (Invoke-Cli $updateArgs).Stdout | ConvertFrom-Json
 if ([uint64]$update.new_db_version -ne [uint64]$DbVersion) {
     throw "Imported db_version $($update.new_db_version) does not match $DbVersion."
 }
+Write-Host ("Verified import: db_version={0} hashes_loaded={1} yara_rules_loaded={2} killswitch={3}" -f `
+    $update.new_db_version, $update.hashes_loaded, $update.yara_rules_loaded, $update.killswitch_loaded)
 
 # --- 5. False-positive gate -----------------------------------------------------
 Write-Step "False-positive gate: scanning benign system files with the new signatures"
@@ -383,6 +689,8 @@ $summary = [ordered]@{
     dry_run             = $dryRun
     offline_fixture     = [bool]$OfflineFixture
     hashes_written      = $aggregate.written
+    yara_file_count     = $pack.yara_file_count
+    yara_rules_loaded   = $update.yara_rules_loaded
     dropped_empty_file  = $aggregate.dropped_protected_empty_file
     dropped_allowlist   = $aggregate.dropped_allowlist
     dropped_benign      = $aggregate.dropped_benign_corpus
@@ -393,5 +701,5 @@ $summary = [ordered]@{
 }
 $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutDir 'factory-summary.json') -Encoding UTF8
 
-Write-Step "Signature factory PASSED: v$DbVersion, $($aggregate.written) hashes, 0 false positives"
+Write-Step "Signature factory PASSED: v$DbVersion, $($aggregate.written) hashes, $($update.yara_rules_loaded) YARA-X rules, 0 false positives"
 Write-Host "Publishable files: $BundleDir"

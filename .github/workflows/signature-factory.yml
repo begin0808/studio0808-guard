@@ -3,9 +3,9 @@
 # Studio0808 Guard — automated signature factory (FC-12).
 #
 # Every 6 hours (and on demand):
-#   abuse.ch MalwareBazaar + ThreatFox + rules/curated_hashes.txt (+ previous release)
+#   abuse.ch MalwareBazaar (recent + full Windows archive) + ThreatFox + rules/curated_hashes.txt (+ previous release)
 #   -> s8guard-cli sig aggregate   (drops the 0-byte SHA-256, allowlist, benign corpus)
-#   -> s8guard-cli sig pack        (Ed25519 signature, rules/core/*.yar, Kill-Switch)
+#   -> s8guard-cli sig pack        (Ed25519 signature, rules/core/*.yar incl. 300+ YARA-X rules, Kill-Switch)
 #   -> s8guard-cli update --from-dir (verified with the pinned public key)
 #   -> false-positive gate         (notepad.exe & system files must stay clean)
 #   -> publish                     (GitHub Release `sigdb-v<version>`, GitHub Pages, optional R2)
@@ -222,11 +222,14 @@ jobs:
           bundles=(s8db-v*.bundle.zst)
           [[ ${#bundles[@]} -eq 1 ]] || { echo "::error::expected exactly one bundle"; exit 1; }
           sha256sum "${bundles[0]}" manifest.json manifest.json.sig aggregated_hashes.txt > SHA256SUMS.txt
+          HASHES_WRITTEN="$(jq -r '.hashes_written // "n/a"' ../factory-summary.json 2>/dev/null || echo 'n/a')"
+          YARA_RULES="$(jq -r '.yara_rules_loaded // "n/a"' ../factory-summary.json 2>/dev/null || echo 'n/a')"
           {
             echo "Automated Studio0808 Guard signature database \`${DB_VERSION}\`."
             echo
+            echo "- **${HASHES_WRITTEN}** malicious Windows SHA-256 hashes & **${YARA_RULES}** compiled YARA-X rules"
             echo "- Ed25519-signed \`manifest.json\` (+ \`.sig\`) and Zstandard bundle"
-            echo "- Passed the 0-byte / allowlist / benign-corpus filters and the notepad.exe false-positive gate"
+            echo "- Passed the 0-byte / allowlist / benign-corpus filters and multi-binary Windows System32 false-positive gate"
             echo
             echo "Offline install: download all files into one folder, then run"
             echo "\`s8guard-cli update --from-dir <folder>\`."
