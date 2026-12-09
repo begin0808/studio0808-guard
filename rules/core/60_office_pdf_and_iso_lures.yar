@@ -11,8 +11,11 @@ rule S8C_Phishing_HTML_Smuggling_Blob_ISO {
         author = "Studio0808 Guard"
         mitre_attack = "T1027.006"
     strings:
-        $html1 = "<html" ascii nocase
-        $html2 = "<script" ascii nocase
+        // Require a genuine HTML document header near offset 0 so standalone JS
+        // bundles (e.g. Adobe Acrobat dc-core.js) that embed "<script" strings never match.
+        $doc1 = "<!doctype html" ascii nocase
+        $doc2 = "<html" ascii nocase
+        $script = "<script" ascii nocase
         $b64 = "atob(" ascii
         $blob = "new Blob(" ascii
         $url = "createObjectURL(" ascii
@@ -26,7 +29,8 @@ rule S8C_Phishing_HTML_Smuggling_Blob_ISO {
         $yara_src = /threat_name\s*=\s*"/ ascii
     condition:
         filesize < 5MB and
-        any of ($html*) and
+        any of ($doc*) in (0..512) and
+        $script and
         $b64 and
         $blob and
         ($url or $dl2) and

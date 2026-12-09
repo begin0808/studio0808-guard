@@ -2542,14 +2542,14 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "s8guard-pal"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "s8guard-types",
 ]
 
 [[package]]
 name = "s8guard-pal-win"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "s8guard-pal",
  "s8guard-types",
@@ -2559,7 +2559,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-types"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "chrono",
  "serde",
@@ -2571,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "s8guard-ui"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "chrono",
  "s8guard-pal-win",

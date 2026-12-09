@@ -340,6 +340,24 @@ fn core_rules_stay_silent_on_benign_look_alikes() {
             build_unsigned_pe64(b"CreateProcessW\0WriteProcessMemory\0SetThreadContext\0ResumeThread\0"),
         ),
         (
+            "Cygwin/MSYS POSIX fork runtime DLL (v1.11.1 regression)",
+            build_unsigned_pe64(
+                b"cygwin1.dll\0cygwin_internal\0CreateProcessW\0NtUnmapViewOfSection\0WriteProcessMemory\0SetThreadContext\0ResumeThread\0",
+            ),
+        ),
+        (
+            "Adobe Acrobat WebResources JS bundle with Blob download helper (v1.11.1 regression)",
+            b"/* Adobe Acrobat dc-core.js */\n!function(){var tag='<script>';var raw=atob(x);var b=new Blob([raw]);var u=URL.createObjectURL(b);a.download='export.zip';}();".to_vec(),
+        ),
+        (
+            "benign dev .lnk launching cmd.exe with documentation URL (v1.11.1 regression)",
+            [
+                &[0x4C, 0x00, 0x00, 0x00, 0x01, 0x14, 0x02, 0x00][..],
+                b"C:\\Windows\\System32\\cmd.exe /k echo Docs: https://example.org/help",
+            ]
+            .concat(),
+        ),
+        (
             "legitimate USB software disc autorun.inf launching Setup.exe",
             b"[autorun]\r\nopen=Setup.exe\r\nicon=Setup.exe,0\r\nlabel=MyDriverDisc\r\n".to_vec(),
         ),

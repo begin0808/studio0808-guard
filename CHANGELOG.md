@@ -4,6 +4,14 @@ All notable changes to **Studio0808 Guard** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 Full bilingual release notes are also published at https://begin0808.github.io/studio0808-guard/changelog.html.
 
+## [1.11.1] - 2026-12-09
+
+### Fixed — Full-Scan False-Positive Remediation (Community Feedback)
+- **Office Template Phishing False Positives (`document_inspect.rs`)**: Replaced whole-file `.rels` substring matching with per-`<Relationship>` XML element parsing; excluded legitimate local Word template paths (`file:///C:\...\Normal.dotm`) and official Microsoft Office / OpenXML schema domains (`templates.office.com`, `schemas.openxmlformats.org`, etc.), while retaining full detection of Follina (`ms-msdt:`), untrusted remote HTTP(S) template injection, and SMB UNC (`\\server\share`) template lures. Hardened PDF `/AA` and `/JS` detection with strict PDF name-token boundaries so URL paths (`/aa/`, `/js/`) never false-match.
+- **Benign Archive Safety-Cap Classification (`scanner.rs`)**: Preserved all Red Line 3 anti-DoS unpacking caps (10,000 entries, 100:1 expansion ratio, 128 MiB budget) while stopping cleanly without a false `ArchiveBombDetected` malicious verdict when legitimate structured containers (such as Krita `.kra` blank canvas templates at >500:1 PNG ratio or Oracle Java `rt.jar` with >10,000 `.class` entries) hit resource caps. Zip Slip path-traversal / NUL-byte attacks and disguised non-structured zip bombs remain `Malicious`.
+- **Cygwin/MSYS, Adobe Acrobat JS & Benign `.lnk` YARA Precision (`rules/core/`)**: Tightened `S8C_Loader_Unsigned_Process_Hollowing` to exclude high-export POSIX `fork()` emulation DLLs (`cygwin1.dll`, `msys-2.0.dll`, `pe.number_of_exports < 20`, `< 5MB`); tightened `S8C_Phishing_HTML_Smuggling_Blob_ISO` to require a genuine HTML document header (`<!doctype html` / `<html`) within the first 512 bytes (eliminating false positives on Adobe Acrobat `dc-core.js` and frontend JS bundles); tightened `S8C_Phishing_LNK_Script_Launcher` so benign `cmd.exe` shortcuts referencing documentation URLs stay clean.
+- **PE Heuristics & Legacy Expired Certificates (`pe_heuristics.rs`, `authenticode.rs`)**: Rebalanced pure packed + RWX unsigned scoring (`25 + 20 = 45 < 55` default Balanced threshold) so legacy protected DLLs (e.g. Photoshop `AdobeLM.dll`) stay clean unless paired with malicious API combos or genuinely tampered/revoked signatures (`+55`); mapped expired legacy certificates (`CERT_E_EXPIRED`) and incomplete/untrusted chains to `Unsigned` (full scan, zero vendor shortcut) instead of applying the tampered-signature penalty.
+
 ## [1.11.0] - 2026-12-08
 
 ### Added — Kernel-Enforced Admin Privilege Tiering (`P3-10`)

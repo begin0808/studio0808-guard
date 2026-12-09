@@ -23,16 +23,22 @@ rule S8C_Phishing_LNK_Script_Launcher {
         $evasion3 = /-enc(odedcommand)?\x20/ ascii wide nocase
         $evasion4 = "Invoke-WebRequest" ascii wide nocase
         $evasion5 = /Download\x53tring/ ascii wide nocase
-        $evasion6 = "http://" ascii wide nocase
-        $evasion7 = "https://" ascii wide nocase
-        $evasion8 = "curl " ascii wide nocase
+        $evasion6 = "curl " ascii wide nocase
+        $url1 = "http://" ascii wide nocase
+        $url2 = "https://" ascii wide nocase
+        $remote_ext1 = ".ps1" ascii wide nocase
+        $remote_ext2 = ".hta" ascii wide nocase
+        $remote_ext3 = ".vbs" ascii wide nocase
+        $remote_ext4 = "| iex" ascii wide nocase
         $yara_src = /threat_name\s*=\s*"/ ascii
     condition:
         filesize < 64KB and
         $lnk_magic at 0 and
-        any of ($interp*) and
-        any of ($evasion*) and
-        not $yara_src
+        not $yara_src and
+        (
+            (any of ($interp*) and any of ($evasion*)) or
+            (any of ($interp1, $interp2, $interp3, $interp4) and any of ($url*) and any of ($remote_ext*))
+        )
 }
 
 rule S8C_Phishing_OneNote_Embedded_Script {

@@ -234,6 +234,32 @@ fn zip_bomb_detected_by_scan_pipeline_without_memory_blowup() {
         "expected ArchiveBombDetected verdict, got: {:?}",
         report.verdict
     );
+
+    // Regression (v1.11.1): Krita `.kra` blank canvas template with >100:1 PNG ratio must stop
+    // unpacking safely without raising a false-positive Malicious verdict.
+    let kra_report = engine.scan_bytes(&bomb_zip, "Designcinema16_10_2484x1200_96dpiRGB_8bit_.kra");
+    assert_eq!(
+        kra_report.verdict,
+        ScanVerdict::Clean,
+        "benign .kra high-ratio canvas must not false-positive: {:?}",
+        kra_report.verdict
+    );
+
+    // Zip Slip inside a `.kra` or `.jar` must STILL always be caught as Malicious!
+    let slip_kra = build_zip_in_memory(&[(
+        "../../Windows/System32/evil.dll",
+        b"synthetic-payload",
+        CompressionMethod::Stored,
+    )]);
+    let slip_report = engine.scan_bytes(&slip_kra, "evil_template.kra");
+    assert!(
+        matches!(
+            slip_report.verdict,
+            ScanVerdict::Malicious { ref threat_name, .. } if threat_name.contains("Zip Slip")
+        ),
+        "Zip Slip inside .kra must stay Malicious, got: {:?}",
+        slip_report.verdict
+    );
 }
 
 #[test]

@@ -32,13 +32,17 @@ pub const MIN_ENTROPY_SAMPLE_BYTES: usize = 256;
 const MAX_STRING_SCAN_BYTES: usize = 4 * 1024 * 1024;
 
 // Heuristic score weights (clamped to 0..=100).
-const SCORE_HIGH_ENTROPY_EXEC: i32 = 30;
+// Pure packed + RWX unsigned binaries (25 + 20 = 45) stay below the default
+// Balanced Suspicious threshold (55) so legacy DRM/packed DLLs (e.g. AdobeLM.dll,
+// UPX/PyInstaller tools) do not false-positive unless combined with malicious API
+// combos or a genuinely tampered/revoked signature (+55).
+const SCORE_HIGH_ENTROPY_EXEC: i32 = 25;
 const SCORE_PACKER_SECTION_NAME: i32 = 15;
-const SCORE_RWX_SECTION: i32 = 25;
+const SCORE_RWX_SECTION: i32 = 20;
 const SCORE_PROCESS_INJECTION_COMBO: i32 = 40;
 const SCORE_KEYLOGGER_COMBO: i32 = 35;
-const SCORE_CREDENTIAL_THEFT_COMBO: i32 = 30;
-const SCORE_INVALID_OR_REVOKED_SIGNATURE: i32 = 45;
+const SCORE_CREDENTIAL_THEFT_COMBO: i32 = 35;
+const SCORE_INVALID_OR_REVOKED_SIGNATURE: i32 = 55;
 const SCORE_MALFORMED_PE_PARSE: i32 = 20;
 const SCORE_SECTION_OUT_OF_BOUNDS: i32 = 15;
 const DISCOUNT_TRUSTED_THIRD_PARTY: i32 = 40;

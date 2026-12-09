@@ -337,6 +337,15 @@ fn rwx_high_entropy_and_invalid_signature_triggers_high_score_alert() {
         &[],
     );
 
+    // Regression (v1.11.1): Unsigned legacy packed + RWX DLL (e.g. AdobeLM.dll.bak / UPX tool)
+    // without malicious API combos or tampered signature must stay Clean under default Balanced mode.
+    let legacy_packed_report = analyze_pe_bytes(&pe, &SignatureTrust::Unsigned).expect("legacy");
+    assert_eq!(legacy_packed_report.score, 45);
+    assert_eq!(
+        legacy_packed_report.to_verdict(2).expect("balanced"),
+        ScanVerdict::Clean
+    );
+
     let trust = SignatureTrust::InvalidOrRevoked {
         reason: "embedded authenticode digest mismatch".to_string(),
     };

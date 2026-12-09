@@ -58,8 +58,16 @@ rule S8C_Loader_Unsigned_Process_Hollowing {
         $ctx1 = "SetThreadContext" ascii wide
         $ctx2 = "Wow64SetThreadContext" ascii wide
         $resume = "ResumeThread" ascii wide
+
+        // Exclude POSIX fork() emulation runtimes (e.g. GNU/Red Hat Cygwin, MSYS2)
+        // that legitimately emulate POSIX fork() via suspended CreateProcess + section unmap.
+        $posix1 = "cygwin1.dll" ascii wide nocase
+        $posix2 = "msys-2.0.dll" ascii wide nocase
+        $posix3 = "cygwin_internal" ascii
     condition:
-        uint16(0) == 0x5A4D and filesize < 20MB and
+        uint16(0) == 0x5A4D and filesize < 5MB and
         pe.number_of_signatures == 0 and
+        pe.number_of_exports < 20 and
+        not any of ($posix*) and
         1 of ($create*) and 1 of ($unmap*) and $write and 1 of ($ctx*) and $resume
 }

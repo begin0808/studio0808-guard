@@ -383,6 +383,13 @@ fn classify(session: &TrustSession<'_>, status: i32, last_error: i32) -> Outcome
             )),
         },
         TRUST_E_SUBJECT_FORM_UNKNOWN | TRUST_E_PROVIDER_UNKNOWN => Outcome::NoSignature,
+        // Expired legacy certificates (without timestamp) or untrusted/incomplete chains
+        // are common on older legitimate drivers/tools during full-disk scans. Treat them as
+        // `NoSignature` (Unsigned — no trusted shortcut, full scan still applies) rather than
+        // `Invalid` (+55 tampered/revoked penalty reserved for BAD_DIGEST / REVOKED / DISTRUST).
+        CERT_E_EXPIRED | CERT_E_UNTRUSTEDROOT | CERT_E_UNTRUSTEDTESTROOT | CERT_E_CHAINING => {
+            Outcome::NoSignature
+        }
         CRYPT_E_REVOCATION_OFFLINE | CRYPT_E_NO_REVOCATION_CHECK | CERT_E_REVOCATION_FAILURE => {
             Outcome::RevocationUnknown
         }

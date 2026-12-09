@@ -1177,19 +1177,21 @@ fn analyze_content_stage3(
         }
 
         if let Err(err) = unpack_res {
-            return match err {
-                S8Error::ArchiveBombDetected { reason } => ScanVerdict::Malicious {
-                    threat_name: format!("ArchiveBombDetected: {reason}"),
-                    severity: ThreatSeverity::High,
-                    source: DetectionSource::Heuristic {
-                        score: 95,
-                        reasons: vec![format!("ArchiveBombDetected: {reason}")],
-                    },
-                },
-                other => ScanVerdict::Error {
-                    message: other.to_string(),
-                },
-            };
+            match err {
+                S8Error::ArchiveBombDetected { reason } => {
+                    if let Some(verdict) = classify_archive_guard_error(display_label, reason) {
+                        return verdict;
+                    }
+                    // Safe DoS resource cap hit on a benign structured container (e.g. Krita `.kra`
+                    // blank canvas or Java `rt.jar` >10,000 entries): unpacking has already been
+                    // bounded safely without raising a false-positive Malicious verdict.
+                }
+                other => {
+                    return ScanVerdict::Error {
+                        message: other.to_string(),
+                    };
+                }
+            }
         }
     }
 
@@ -1248,14 +1250,9 @@ fn analyze_content_stage3(
             return verdict;
         }
         if let Err(S8Error::ArchiveBombDetected { reason }) = container_res {
-            return ScanVerdict::Malicious {
-                threat_name: format!("ArchiveBombDetected: {reason}"),
-                severity: ThreatSeverity::High,
-                source: DetectionSource::Heuristic {
-                    score: 95,
-                    reasons: vec![format!("ArchiveBombDetected: {reason}")],
-                },
-            };
+            if let Some(verdict) = classify_archive_guard_error(display_label, reason) {
+                return verdict;
+            }
         }
     }
 
@@ -1554,6 +1551,57 @@ pub(crate) fn is_path_excluded(path: &Path, excluded_paths: &[String]) -> bool {
         }
     }
     false
+}
+
+/// Decides whether an `ArchiveBombDetected` safety-cap abort should surface as a
+/// `Malicious` verdict or be treated as a clean DoS-bounded stop (`None`).
+///
+/// - Zip Slip / path-traversal / NUL-byte attacks are **always** `Malicious`.
+/// - Hitting the entry-count cap (e.g. Java `rt.jar` with >10,000 `.class` files)
+///   stops unpacking safely without falsely flagging the library as malware.
+/// - Known structured creative/document/package archive formats (`.kra`, `.jar`,
+///   Office OOXML/ODF, `.nupkg`, `.vsix`, `.whl`, etc.) legitimately reach >100:1
+///   compression on blank canvases or repetitive XML; hitting the ratio/budget cap
+///   bounds RAM/CPU cleanly without a false positive.
+fn classify_archive_guard_error(display_label: &str, reason: String) -> Option<ScanVerdict> {
+    let is_zip_slip = reason.contains("Zip Slip") || reason.contains("NUL byte");
+    if is_zip_slip {
+        return Some(ScanVerdict::Malicious {
+            threat_name: format!("ArchiveBombDetected: {reason}"),
+            severity: ThreatSeverity::High,
+            source: DetectionSource::Heuristic {
+                score: 95,
+                reasons: vec![format!("ArchiveBombDetected: {reason}")],
+            },
+        });
+    }
+
+    if reason.contains("entry count exceeds maximum allowed limit") {
+        return None;
+    }
+
+    if is_structured_benign_container_ext(display_label) {
+        return None;
+    }
+
+    Some(ScanVerdict::Malicious {
+        threat_name: format!("ArchiveBombDetected: {reason}"),
+        severity: ThreatSeverity::High,
+        source: DetectionSource::Heuristic {
+            score: 95,
+            reasons: vec![format!("ArchiveBombDetected: {reason}")],
+        },
+    })
+}
+
+fn is_structured_benign_container_ext(label: &str) -> bool {
+    let lower = label.to_ascii_lowercase();
+    const STRUCTURED_EXTS: &[&str] = &[
+        ".kra", ".ora", ".odt", ".ods", ".odp", ".odg", ".epub", ".docx", ".xlsx", ".pptx",
+        ".dotx", ".dotm", ".xltx", ".xltm", ".potx", ".potm", ".jar", ".war", ".ear", ".jmod",
+        ".vsix", ".nupkg", ".whl", ".xpi", ".crx",
+    ];
+    STRUCTURED_EXTS.iter().any(|ext| lower.ends_with(ext))
 }
 
 #[cfg(test)]
