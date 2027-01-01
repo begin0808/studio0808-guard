@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-# Generates official Microsoft winget-pkgs 1.6.0 manifests for a published Studio0808 Guard release.
+# Generates official Microsoft winget-pkgs 1.28.0 manifests for a published Studio0808 Guard release.
 # ASCII-safe for both Windows PowerShell 5.1 and PowerShell 7+: clones zh-TW locale text as UTF-8
 # from the latest existing manifest folder so non-ASCII strings never get corrupted by CP950.
 # Usage:
@@ -51,18 +51,18 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
 $versionYaml = @"
 # Created using Studio0808 Guard winget manifest generator
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.1.28.0.schema.json
 
 PackageIdentifier: Studio0808.Guard
 PackageVersion: $Version
 DefaultLocale: en-US
 ManifestType: version
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 "@
 
 $installerYaml = @"
 # Created using Studio0808 Guard winget manifest generator
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: Studio0808.Guard
 PackageVersion: $Version
@@ -82,12 +82,12 @@ Installers:
   InstallerUrl: $installerUrl
   InstallerSha256: $sha256
 ManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 "@
 
 $enYaml = @"
 # Created using Studio0808 Guard winget manifest generator
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 
 PackageIdentifier: Studio0808.Guard
 PackageVersion: $Version
@@ -120,7 +120,7 @@ Tags:
 - open-source
 ReleaseNotesUrl: https://begin0808.github.io/studio0808-guard/changelog.html
 ManifestType: defaultLocale
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 "@
 
 [System.IO.File]::WriteAllText((Join-Path $outDir "Studio0808.Guard.yaml"), $versionYaml, $utf8NoBom)
@@ -129,8 +129,10 @@ ManifestVersion: 1.6.0
 
 if ($zhTemplate) {
     $zhUpdated = $zhTemplate -replace '(?m)^PackageVersion:\s*.+$', "PackageVersion: $Version"
+    $zhUpdated = $zhUpdated -replace 'winget-manifest\.locale\.\d+\.\d+\.\d+\.schema\.json', 'winget-manifest.locale.1.28.0.schema.json'
+    $zhUpdated = $zhUpdated -replace '(?m)^ManifestVersion:\s*.+$', 'ManifestVersion: 1.28.0'
     [System.IO.File]::WriteAllText((Join-Path $outDir "Studio0808.Guard.locale.zh-TW.yaml"), $zhUpdated, $utf8NoBom)
 }
 
-Write-Host "Generated winget 1.6.0 manifests for v$Version (SHA256=$sha256) in:"
+Write-Host "Generated winget 1.28.0 manifests for v$Version (SHA256=$sha256) in:"
 Write-Host "  $outDir"
